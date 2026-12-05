@@ -21,7 +21,7 @@ export function TodayScreen({group,today,now,days,sport,changes,tasks,ready,stud
  const due=tasks.filter(r=>!r.done&&r.dueDate&&r.dueDate<=today);
  return <section className="today-screen" aria-label="Текущий учебный день">
  <div className="today-hero"><div className="today-hero-kicker">{new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(today+'T12:00:00Z'))} · МСК</div>
- <h2>{!day?'Загружаем расписание':!known?'Расписание недоступно':!lessons.length?'Сегодня нет опубликованных пар':ongoing?'Сейчас идёт пара':next?'Следующая пара':'Учебный день завершён'}</h2>
+ <h2>{!day?'Загружаем расписание':!known?'Расписание недоступно':!lessons.length?'Сегодня нет опубликованных пар':!now?'Твой учебный день':ongoing?'Сейчас идёт пара':next?'Следующая пара':'Учебный день завершён'}</h2>
  {next&&known&&<><h3>{next.subject}</h3><div className="today-hero-meta"><span><Clock3 size={15}/>{next.start}–{next.end}</span><span><MapPin size={15}/>{next.online?'Онлайн':next.room?'Ауд. '+next.room:'Аудитория не указана'}</span><span>{next.type}</span></div><LiveLesson lessons={lessons} now={now} date={today} today={today}/></>}
  {known&&lessons.length>0&&<p className="today-end">Конец учебного дня · {lessons.map(l=>l.end).sort().at(-1)}</p>}
  {day&&day.status!=='live'&&<p className="today-source-note">{known?'Показана сохранённая копия.':'Это не означает, что пар нет.'}</p>}</div>
