@@ -1,6 +1,6 @@
 # 2.1.0 — Stability Update
 
-- Telegram command `/version` reports the running package version; same version is exposed by /health and startup logs.
+- Telegram command `/version` reports the running package version only to the configured `ADMIN_TELEGRAM_ID` in a private chat, with an admin-only command menu. Version is also exposed by /health and startup logs.
 - HEIC/HEIF upload with server-side JPEG conversion (ImageMagick/libheif).
 - Homework keys and deadlines distinguish lesson types; legacy records retained.
 - Adaptive checks of the next two days, daily 14-day scan, mass-removal confirmation.

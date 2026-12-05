@@ -371,10 +371,10 @@ test('Online SQLite backup can be reopened and preserves homework',async()=>{
   }finally{store.close();rmSync(dir,{recursive:true,force:true});}
 });
 
-test('Telegram /version reports the installed package version, without changing user state', async t => {
+test('Telegram /version is restricted to the configured admin private chat', async t => {
   const {store}=setup(t);
   const {appVersion}=await import('../server/version.mjs');
-  const bot=new Telegram({token,username:'CampusTestBot',appUrl:'https://campus.example'},store);
+  const bot=new Telegram({token,username:'CampusTestBot',appUrl:'https://campus.example',adminId:'101'},store);
   const calls=[];
   bot.call=async(method,body)=>{
     calls.push({method,body});
@@ -382,7 +382,11 @@ test('Telegram /version reports the installed package version, without changing 
     if(method==='getWebhookInfo') return {url:''};
   };
   await bot.setup();
-  assert.ok(calls.find(c=>c.method==='setMyCommands').body.commands.some(c=>c.command==='version'));
+  const menus=calls.filter(c=>c.method==='setMyCommands');
+  assert.equal(menus.length,2);
+  assert.ok(!menus[0].body.commands.some(c=>c.command==='version'));
+  assert.deepEqual(menus[1].body.scope,{type:'chat',chat_id:101});
+  assert.ok(menus[1].body.commands.some(c=>c.command==='version'));
   calls.length=0;
   await bot.handle({message:{text:'/version@CampusTestBot',from:{id:101},chat:{id:101,type:'private'}}});
   assert.equal(calls.length,1);
@@ -390,5 +394,12 @@ test('Telegram /version reports the installed package version, without changing 
   assert.ok(calls[0].body.text.includes('Версия бота: '+appVersion));
   assert.equal(store.user('101'),undefined);
   await bot.handle({message:{text:'/version',from:{id:101},chat:{id:-123,type:'group'}}});
+  await bot.handle({message:{text:'/version',from:{id:102},chat:{id:102,type:'private'}}});
   assert.equal(calls.length,1);
+  assert.equal(store.user('102'),undefined);
+  await bot.handle({message:{text:'/help',from:{id:102},chat:{id:102,type:'private'}}});
+  assert.ok(!calls.at(-1).body.text.includes('/version'));
+  const disabled=new Telegram({token},store);
+  disabled.call=async()=>assert.fail('Unconfigured admin must not receive version');
+  await disabled.handle({message:{text:'/version',from:{id:101},chat:{id:101,type:'private'}}});
 });
