@@ -3,6 +3,7 @@
 - Four primary navigation sections, notification bell, today dashboard and month calendar with known-data indicators.
 - Homework search, deadline buckets, progress; profile and seasonal settings.
 - Classic, smart and minimal Telegram cleanup modes; persisted message IDs, synchronized read receipts and paginated schedule history.
+- Optimistic homework edit protection, multi-date Telegram batches, swipe week navigation, cached next-study-day lookup.
 - Prior 2.1 features retained. Telegram cannot delete messages after 48 hours; existing untracked history is untouched.
 
 # 2.1.0 — Stability Update

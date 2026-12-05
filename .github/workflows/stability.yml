@@ -2,7 +2,7 @@ name: Campus stability
 on:
   pull_request:
   push:
-    branches: ['release/2.1-stability']
+    branches: ['main', 'release/2.1-stability', 'release/2.2-design']
 permissions:
   contents: read
 jobs:
@@ -13,3 +13,11 @@ jobs:
       - run: docker build -t campus-test .
       - run: |
           docker run --rm --entrypoint sh campus-test -c 'convert -size 32x32 xc:white /tmp/sample.heic && node --input-type=module -e "import {readFile} from \"node:fs/promises\"; import {convertHeic} from \"./server/heic.mjs\"; const b=await convertHeic(await readFile(\"/tmp/sample.heic\")); if(b[0]!==255||b[1]!==216) process.exit(1)"'
+      - name: Browser smoke tests
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+          docker run -d --rm --name campus-browser -p 127.0.0.1:3100:3000 -e DISABLE_BACKGROUND=1 campus-test
+          trap 'docker stop campus-browser' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3100/health && break; sleep 1; done
+          node scripts/browser-smoke.mjs

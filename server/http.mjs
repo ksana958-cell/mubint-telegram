@@ -89,6 +89,12 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
           const day = await schedule.getDay(date);
           return json({ ...day, lessons: group ? forGroup(day.lessons, group) : day.lessons });
         }
+        if (path === '/api/next-study-day' && method === 'GET') {
+          const group=groupValue(params.get('group')), after=dateValue(params.get('after')), sport=params.get('sport')||'all';
+          if(!['all','pe','chess'].includes(sport))throw bad('Неверный вид занятия.');
+          const day=store.days(after,addDays(after,42)).find(d=>d.status!=='unavailable'&&forGroup(d.lessons,group).some(l=>!l.cancelled&&matchesSport(l,sport)));
+          return json({date:day?.date||null});
+        }
         if (path === '/api/calendar' && method === 'GET') {
           const group=groupValue(params.get('group')), month=params.get('month')||'', sport=params.get('sport')||'all';
           const start=dateValue(month+'-01'); if(!['all','pe','chess'].includes(sport))throw bad('Неверный вид занятия.');
