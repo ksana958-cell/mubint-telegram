@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { appVersion } from './version.mjs';
 import { convertHeic, isHeicContainer } from './heic.mjs';
 import { validateInitData } from './auth.mjs';
 import { normalizeGroup, validDate, forGroup, addDays, moscowToday } from './shared/schedule.mjs';
@@ -65,7 +66,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
     try {
       const url = new URL(request.url, 'http://localhost');
       const path = url.pathname, params = url.searchParams, method = request.method;
-      if (path === '/health' && method === 'GET') return json({ ok: store.db.prepare('SELECT 1 AS ok').get().ok === 1, version:'2.1.0', appConfigured: !!config.appUrl, botConfigured: !!config.token, adminConfigured: !!config.adminId, frontendFeatures: await frontendStatus(webDir) });
+      if (path === '/health' && method === 'GET') return json({ ok: store.db.prepare('SELECT 1 AS ok').get().ok === 1, version:appVersion, appConfigured: !!config.appUrl, botConfigured: !!config.token, adminConfigured: !!config.adminId, frontendFeatures: await frontendStatus(webDir) });
       if (path.startsWith('/api/')) {
         const key = request.socket.remoteAddress || 'unknown', current = now().getTime();
         let bucket = limits.get(key);

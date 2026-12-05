@@ -370,3 +370,25 @@ test('Online SQLite backup can be reopened and preserves homework',async()=>{
     try{assert.equal(copy.record('101',record().group,record().lessonKey).content,record().content);}finally{copy.close();}
   }finally{store.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('Telegram /version reports the installed package version, without changing user state', async t => {
+  const {store}=setup(t);
+  const {appVersion}=await import('../server/version.mjs');
+  const bot=new Telegram({token,username:'CampusTestBot',appUrl:'https://campus.example'},store);
+  const calls=[];
+  bot.call=async(method,body)=>{
+    calls.push({method,body});
+    if(method==='getMe') return {username:'CampusTestBot'};
+    if(method==='getWebhookInfo') return {url:''};
+  };
+  await bot.setup();
+  assert.ok(calls.find(c=>c.method==='setMyCommands').body.commands.some(c=>c.command==='version'));
+  calls.length=0;
+  await bot.handle({message:{text:'/version@CampusTestBot',from:{id:101},chat:{id:101,type:'private'}}});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].method,'sendMessage');
+  assert.ok(calls[0].body.text.includes('Версия бота: '+appVersion));
+  assert.equal(store.user('101'),undefined);
+  await bot.handle({message:{text:'/version',from:{id:101},chat:{id:-123,type:'group'}}});
+  assert.equal(calls.length,1);
+});
