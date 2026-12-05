@@ -23,6 +23,7 @@ export function HomeworkAccess({ store }: { store: HomeworkStore }) {
 
 function HomeworkEditor({ record, subject, sourceDate, group, type, store, onClose }: { record?: Homework; subject: string; sourceDate: string; group: string; type?: string; store: HomeworkStore; onClose: () => void }) {
   const id = useId();
+  const [expectedRevision]=useState(record ? record.editRevision||record.updatedAt : null);
   const [lessonType, setLessonType] = useState(record?.lessonType || type || "");
   const [content, setContent] = useState(record?.content || "");
   const [dueDate, setDueDate] = useState(record?.dueDate || "");
@@ -55,8 +56,8 @@ function HomeworkEditor({ record, subject, sourceDate, group, type, store, onClo
     if (locked) return;
     setBusy(true); setError("");
     try {
-      if (remove) await store.remove({ subject, sourceDate, lessonType, lessonKey: record?.lessonKey });
-      else await store.save({ subject, sourceDate, lessonType, lessonKey: record?.lessonKey, lessonDate: targetDate, dueDate: targetDate, autoTarget, remind, content, done, photos, checklist: checklist.filter(item => item.text.trim()) });
+      if (remove) await store.remove({ subject, sourceDate, lessonType, lessonKey: record?.lessonKey, expectedRevision });
+      else await store.save({ subject, sourceDate, lessonType, lessonKey: record?.lessonKey, expectedRevision, lessonDate: targetDate, dueDate: targetDate, autoTarget, remind, content, done, photos, checklist: checklist.filter(item => item.text.trim()) });
       onClose();
     } catch (e) { setError(e instanceof Error ? e.message : "Нет связи. Текст остался в редакторе — попробуй ещё раз."); }
     finally { setBusy(false); }

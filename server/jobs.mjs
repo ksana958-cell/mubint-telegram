@@ -52,16 +52,24 @@ export function queueChanges(store, now = new Date()) {
     }
     store.db.exec('BEGIN');
     try {
-      for (const [day, changes] of byDate) {
-        const lines = changes.map(({ change: c }) => {
-          const l = c.after || c.before;
-          const description = c.kind === 'changed' ? changedFields(c).map(f => `${f.label}: ${f.before} → ${f.after}`).join('\n') : `${l.start}–${l.end} · ${l.type} · ${l.room || 'аудитория не указана'}`;
-          return `${c.kind === 'added' ? 'Добавлено' : c.kind === 'removed' ? 'Убрано из расписания' : 'Изменено'}: ${l.subject}\n${description}`;
-        });
-        const id = hash(['schedule', user.id, changes.map(c => c.id)]);
-        store.enqueue(id, user.id, { type: 'schedule', date: day, group: user.group_code, sport: user.sport, changeIds: changes.map(c=>c.id),
-          text: trimMessage(`🔔 Изменения расписания · ${shortDate(day)}\nГруппа ${user.group_code}\n\n${lines.join('\n\n')}`) });
+      // Combine dates from one check, but split long batches so every event has a visible summary.
+      const header=`🔔 Изменения расписания\nГруппа ${user.group_code}\n\n`;
+      let batch=[], size=header.length;
+      const flush=()=>{
+        if(!batch.length)return;
+        const changeIds=batch.map(r=>r.id), date=batch.at(-1).date;
+        store.enqueue(hash(['schedule',user.id,changeIds]),user.id,{type:'schedule',date,group:user.group_code,sport:user.sport,changeIds,
+          text:header+batch.map(r=>r.line).join('\n\n')});
+        batch=[];size=header.length;
+      };
+      for(const [day,changes] of [...byDate.entries()].sort(([a],[b])=>a.localeCompare(b)))for(const {id,change:c} of changes){
+        const l=c.after||c.before;
+        const description=c.kind==='changed'?changedFields(c).map(f=>`${f.label}: ${f.before} → ${f.after}`).join('\n'):`${l.start}–${l.end} · ${l.type} · ${l.room||'аудитория не указана'}`;
+        const line=trimMessage(`${shortDate(day)} · ${c.kind==='added'?'➕ Добавлено':c.kind==='removed'?'❌ Убрано из расписания':'🔄 Изменено'}: ${l.subject}\n${description}`).slice(0,3200);
+        if(size+line.length+2>3800)flush();
+        batch.push({id,date:day,line});size+=line.length+2;
       }
+      flush();
       store.setChangeCursor(user.id, rows.at(-1).id);
       store.db.exec('COMMIT');
     } catch (e) { store.db.exec('ROLLBACK'); throw e; }

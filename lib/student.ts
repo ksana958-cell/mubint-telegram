@@ -11,7 +11,7 @@ export interface ChecklistItem { id: string; text: string; done: boolean }
 export interface Homework {
   group: string; lessonKey: string; subject: string; lessonDate: string;
   dueDate: string; content: string; done: boolean; updatedAt: string;
-  sourceDate: string; autoTarget: boolean; remind: boolean; remindedAt?: string | null;
+  sourceDate: string; editRevision?: string; autoTarget: boolean; remind: boolean; remindedAt?: string | null;
   photos?: string[]; checklist?: ChecklistItem[]; lessonType?: string;
 }
 const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");

@@ -183,7 +183,7 @@ test('Change alerts match group and sport, show before/after, dedupe across rest
   queueChanges(store, now); queueChanges(store, now);
   const outbox = store.db.prepare('SELECT * FROM outbox').all(); assert.equal(outbox.length, 1); assert.equal(outbox[0].user_id, '101');
   const text = JSON.parse(outbox[0].body).text; assert.match(text, /301 → 402/); assert.match(text, /08:30–10:00 → 10:15–11:45/); assert.doesNotMatch(text, /Физическая культура/);
-  let sent = 0; const tg = { call: async () => { sent++; }, keyboard: (section, date) => { assert.equal(section, 'today'); assert.equal(date, '2026-10-13'); } };
+  let sent = 0; const tg = { call: async () => { sent++; }, keyboard: (section, date) => { assert.equal(section, 'changes'); assert.equal(date, '2026-10-13'); } };
   await deliverOutbox(store, tg, now); await deliverOutbox(store, tg, now); assert.equal(sent, 1);
 });
 
@@ -422,4 +422,22 @@ test('Notification reads are isolated by user and history is retained',t=>{
   store.readChanges('101',[first.id]);assert.equal(store.notificationPage('101','26-ИБ131','all').rows[0].read,true);
   assert.equal(store.notificationPage('102','26-ИБ131','all').rows[0].read,false);
   assert.equal(store.notificationPage('101','OTHER','all').rows.length,0);
+});
+
+test('Changes on multiple days share one delivery batch and retain ids',t=>{
+  const {store}=setup(t);store.startUser({id:'101'},'101');store.preferences('101','26-ИБ131','all');
+  for(const date of ['2026-10-13','2026-10-14']){const l=lesson(date);store.putChange({kind:'added',date,groups:l.groups,after:l,detectedAt:now.toISOString()});}
+  queueChanges(store,now);const rows=store.db.prepare('SELECT body FROM outbox').all();assert.equal(rows.length,1);
+  const body=JSON.parse(rows[0].body);assert.equal(body.changeIds.length,2);assert.match(body.text,/13 октября/);assert.match(body.text,/14 октября/);
+});
+test('Stale homework edits cannot overwrite another device',async t=>{
+  const {store,schedule}=setup(t);
+  const server=createApp({config:{token,background:true},store,schedule,now:()=>now});
+  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const call=(body)=>fetch('http://127.0.0.1:'+server.address().port+'/api/homework',{method:'PUT',headers:{Authorization:'tma '+signed(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const base={...record(),expectedRevision:null};
+  const created=await call(base);assert.equal(created.status,200);const a=(await created.json()).record;
+  const edited=await call({...a,expectedRevision:a.editRevision,content:'новый текст'});assert.equal(edited.status,200);
+  const stale=await call({...a,expectedRevision:a.editRevision,content:'старый текст'});assert.equal(stale.status,409);
+  assert.equal(store.record('101',a.group,a.lessonKey).content,'новый текст');
 });

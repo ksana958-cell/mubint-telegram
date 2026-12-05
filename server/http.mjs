@@ -196,6 +196,8 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         const matchingLegacy = legacy && lessonType && lessonTypeKey(legacyType) === lessonTypeKey(lessonType);
         const lessonKey = explicitRecord ? explicitKey : requestedType ? (store.record(user.id, group, typedKey) ? typedKey : matchingLegacy ? legacyKey : typedKey) : legacyKey;
         if (explicitKey && !explicitRecord && explicitKey !== lessonKey) throw bad('Задание изменилось. Обнови список.', 409);
+        const existing=store.record(user.id,group,lessonKey);
+        if (Object.hasOwn(data,'expectedRevision') && data.expectedRevision !== (existing ? existing.editRevision || existing.updatedAt : null)) throw bad('Задание изменилось на другом устройстве. Скопируй свой текст, обнови список и открой задание заново.',409);
         if (method === 'DELETE') { store.deleteRecord(user.id, group, lessonKey); return json({ deleted: true, lessonKey }); }
         if (method !== 'PUT') throw bad('Метод не поддерживается.', 405);
         if (typeof data.content !== 'string' || data.content.length > 4000 || typeof data.done !== 'boolean' || typeof data.autoTarget !== 'boolean' || typeof data.remind !== 'boolean') throw bad('Добавь задание до 4000 символов и проверь параметры.');
@@ -214,7 +216,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         const taskText = list => JSON.stringify((list || []).map(({ id, text }) => [id, text]));
         const changed = !previous || lessonTypeKey(previous.lessonType) !== lessonTypeKey(lessonType) || previous.content !== content || previous.dueDate !== target || previous.remind !== data.remind || JSON.stringify(previous.photos || []) !== JSON.stringify(photos) || taskText(previous.checklist) !== taskText(items);
         const record = { group, lessonKey, subject, ...(lessonType ? { lessonType } : {}), sourceDate, lessonDate: target, dueDate: target, content, photos, checklist: items, done: data.done, autoTarget: data.autoTarget, remind: data.remind,
-          updatedAt: now().toISOString(), version: changed ? randomUUID() : previous.version, remindedAt: changed ? null : previous.remindedAt };
+          updatedAt: now().toISOString(), editRevision: randomUUID(), version: changed ? randomUUID() : previous.version, remindedAt: changed ? null : previous.remindedAt };
         store.putRecord(user.id, record);
         return json({ record: publicRecord(record) });
       }
