@@ -3,10 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { appVersion } from './version.mjs';
+import { convertHeic, isHeicContainer } from './heic.mjs';
 import { validateInitData } from './auth.mjs';
 import { normalizeGroup, validDate, forGroup, addDays, moscowToday } from './shared/schedule.mjs';
-import { homeworkKey, matchesSport } from './shared/student.mjs';
+import { homeworkKey, lessonTypeKey, matchesSport } from './shared/student.mjs';
 const publicRecord = ({ version, ...record }) => record;
+function typeValue(value) { if (value == null || value === '') return ''; if (typeof value !== 'string' || value.length > 150) throw bad('Проверь вид занятия.'); return value.trim(); }
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 function groupValue(value) { if (typeof value !== 'string' || !value.trim() || value.length > 80) throw bad('Выбери группу.'); return normalizeGroup(value); }
 function dateValue(value) { if (typeof value !== 'string' || !validDate(value)) throw bad('Проверь дату.'); return value; }
@@ -20,12 +23,17 @@ async function readJson(request) {
 }
 async function readPhoto(request) {
   const mime = request.headers['content-type']?.split(';')[0];
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) throw bad('Прикрепи фото в формате JPEG, PNG или WebP.', 415);
-  const max = 4 * 1024 * 1024;
-  if (Number(request.headers['content-length']) > max) throw bad('Фото слишком большое. Максимум — 4 МБ.', 413);
+  const heic = ['image/heic','image/heif','image/heic-sequence','image/heif-sequence'].includes(mime);
+  if (!heic && !['image/jpeg', 'image/png', 'image/webp'].includes(mime)) throw bad('Прикрепи фото в формате JPEG, PNG, WebP или HEIC/HEIF.', 415);
+  const max = (heic ? 35 : 4) * 1024 * 1024;
+  if (Number(request.headers['content-length']) > max) throw bad(`Фото слишком большое. Максимум — ${heic ? 35 : 4} МБ.`, 413);
   let size = 0; const chunks = [];
-  for await (const chunk of request) { size += chunk.length; if (size > max) throw bad('Фото слишком большое. Максимум — 4 МБ.', 413); chunks.push(chunk); }
+  for await (const chunk of request) { size += chunk.length; if (size > max) throw bad(`Фото слишком большое. Максимум — ${heic ? 35 : 4} МБ.`, 413); chunks.push(chunk); }
   const bytes = Buffer.concat(chunks);
+  if (heic) {
+    if (!isHeicContainer(bytes)) throw bad('Файл не похож на HEIC/HEIF.');
+    return {mime:'image/jpeg', bytes:await convertHeic(bytes)};
+  }
   const valid = mime === 'image/jpeg' ? bytes.length > 4 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 && bytes.at(-2) === 255 && bytes.at(-1) === 217
     : mime === 'image/png' ? bytes.length >= 33 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) && bytes.toString('ascii',12,16) === 'IHDR'
     : bytes.length >= 30 && bytes.toString('ascii',0,4) === 'RIFF' && bytes.toString('ascii',8,12) === 'WEBP';
@@ -46,7 +54,7 @@ async function frontendStatus(webDir) {
     const entry = html.match(/src="\/assets\/([a-zA-Z0-9_.-]+\.js)"/);
     if (!entry) return 'not_built';
     const js = await readFile(resolve(webDir, 'assets', entry[1]), 'utf8');
-    return js.includes('campus-2026-10-13-reviewed-admin') ? 'ready' : 'old_build';
+    return js.includes('campus-2.1.0-stability') ? 'ready' : 'old_build';
   } catch { return 'not_built'; }
 }
 export function createApp({ config, store, schedule, webDir = fileURLToPath(new URL('../web', import.meta.url)), now = () => new Date() }) {
@@ -58,7 +66,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
     try {
       const url = new URL(request.url, 'http://localhost');
       const path = url.pathname, params = url.searchParams, method = request.method;
-      if (path === '/health' && method === 'GET') return json({ ok: true, appConfigured: !!config.appUrl, botConfigured: !!config.token, adminConfigured: !!config.adminId, frontendFeatures: await frontendStatus(webDir) });
+      if (path === '/health' && method === 'GET') return json({ ok: store.db.prepare('SELECT 1 AS ok').get().ok === 1, version:appVersion, appConfigured: !!config.appUrl, botConfigured: !!config.token, adminConfigured: !!config.adminId, frontendFeatures: await frontendStatus(webDir) });
       if (path.startsWith('/api/')) {
         const key = request.socket.remoteAddress || 'unknown', current = now().getTime();
         let bucket = limits.get(key);
@@ -90,7 +98,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
           if (path === '/api/admin/status' && method === 'GET') {
             const count = table => store.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
             return json({ users: count('users'), homework: count('homework'), groups: schedule.catalog.length,
-              lastCheck: store.state('monitor'), queued: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'").get().n });
+              lastCheck: store.state('monitor'), backup: store.state('backup'), failed: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='pending' AND attempts>0").get().n, queued: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'").get().n });
           }
           if (path === '/api/admin/check' && method === 'POST') {
             if (schedule.checking) throw bad('Проверка уже выполняется.', 409);
@@ -138,7 +146,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         }
         if (path === '/api/homework/next' && method === 'GET') {
           const group = groupValue(params.get('group')), subject = subjectValue(params.get('subject')), date = dateValue(params.get('date'));
-          return json({ lessons: schedule.upcoming(group, subject, date).lessons });
+          return json({ lessons: schedule.upcoming(group, subject, date, typeValue(params.get('lessonType')) || schedule.sourceType(group, subject, date)).lessons });
         }
         if (path !== '/api/homework') throw bad('Метод не поддерживается.', 405);
         if (method === 'GET') {
@@ -146,7 +154,19 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
           return json({ records: store.records(user.id, group).map(r => publicRecord(schedule.syncRecord(user.id, r))), remindersAvailable: !!(config.background && profile.chat_id && profile.notifications) });
         }
         const data = await readJson(request), group = groupValue(data.group), subject = subjectValue(data.subject), sourceDate = dateValue(data.sourceDate);
-        const lessonKey = homeworkKey({ date: sourceDate, subject });
+        const legacyKey = homeworkKey({date: sourceDate, subject});
+        const requestedType = typeValue(data.lessonType);
+        const explicitKey = typeof data.lessonKey === 'string' ? data.lessonKey : '';
+        const explicitRecord = explicitKey ? store.record(user.id, group, explicitKey) : null;
+        if (explicitRecord && homeworkKey({date: explicitRecord.sourceDate, subject: explicitRecord.subject}) !== legacyKey) throw bad('Задание не соответствует паре.');
+        // Old clients use the old identity. New clients use the discipline + exact lesson type.
+        const lessonType = requestedType || explicitRecord?.lessonType || (!requestedType ? store.record(user.id, group, legacyKey)?.lessonType : '') || schedule.sourceType(group, subject, sourceDate);
+        const typedKey = homeworkKey({date:sourceDate, subject, type:lessonType});
+        const legacy = store.record(user.id, group, legacyKey);
+        const legacyType = legacy?.lessonType || (legacy ? schedule.sourceType(group, subject, sourceDate) : '');
+        const matchingLegacy = legacy && lessonType && lessonTypeKey(legacyType) === lessonTypeKey(lessonType);
+        const lessonKey = explicitRecord ? explicitKey : requestedType ? (store.record(user.id, group, typedKey) ? typedKey : matchingLegacy ? legacyKey : typedKey) : legacyKey;
+        if (explicitKey && !explicitRecord && explicitKey !== lessonKey) throw bad('Задание изменилось. Обнови список.', 409);
         if (method === 'DELETE') { store.deleteRecord(user.id, group, lessonKey); return json({ deleted: true, lessonKey }); }
         if (method !== 'PUT') throw bad('Метод не поддерживается.', 405);
         if (typeof data.content !== 'string' || data.content.length > 4000 || typeof data.done !== 'boolean' || typeof data.autoTarget !== 'boolean' || typeof data.remind !== 'boolean') throw bad('Добавь задание до 4000 символов и проверь параметры.');
@@ -158,12 +178,13 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         if (!data.content.trim() && !photos.length && !items.length) throw bad('Добавь текст, фотографию или пункт списка.');
         if (!previous && store.db.prepare('SELECT count(*) AS n FROM homework WHERE user_id=?').get(user.id).n >= 1000) throw bad('Лимит: 1000 личных заданий. Удали ненужные записи.');
         let target;
-        if (data.autoTarget) target = schedule.upcoming(group, subject, sourceDate).lessons[0]?.date || '';
+        if (data.autoTarget && data.done && previous) target = previous.lessonDate;
+        else if (data.autoTarget) target = lessonType ? schedule.upcoming(group, subject, sourceDate, lessonType).lessons[0]?.date || '' : previous?.lessonDate || '';
         else { target = dateValue(data.lessonDate); if (target <= sourceDate && previous?.lessonDate !== target) throw bad('Выбери дату следующего занятия.'); }
         const content = data.content.trim();
         const taskText = list => JSON.stringify((list || []).map(({ id, text }) => [id, text]));
-        const changed = !previous || previous.content !== content || previous.dueDate !== target || previous.remind !== data.remind || JSON.stringify(previous.photos || []) !== JSON.stringify(photos) || taskText(previous.checklist) !== taskText(items);
-        const record = { group, lessonKey, subject, sourceDate, lessonDate: target, dueDate: target, content, photos, checklist: items, done: data.done, autoTarget: data.autoTarget, remind: data.remind,
+        const changed = !previous || lessonTypeKey(previous.lessonType) !== lessonTypeKey(lessonType) || previous.content !== content || previous.dueDate !== target || previous.remind !== data.remind || JSON.stringify(previous.photos || []) !== JSON.stringify(photos) || taskText(previous.checklist) !== taskText(items);
+        const record = { group, lessonKey, subject, ...(lessonType ? { lessonType } : {}), sourceDate, lessonDate: target, dueDate: target, content, photos, checklist: items, done: data.done, autoTarget: data.autoTarget, remind: data.remind,
           updatedAt: now().toISOString(), version: changed ? randomUUID() : previous.version, remindedAt: changed ? null : previous.remindedAt };
         store.putRecord(user.id, record);
         return json({ record: publicRecord(record) });

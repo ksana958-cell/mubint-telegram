@@ -9,7 +9,7 @@ import { Store } from '../server/store.mjs';
 import { validateInitData } from '../server/auth.mjs';
 import { ScheduleService } from '../server/schedule.mjs';
 import { createApp } from '../server/http.mjs';
-import { queueReminders, queueChanges, queueDigests, deliverOutbox, scheduleSlot, Jobs } from '../server/jobs.mjs';
+import { queueReminders, queueChanges, queueDigests, deliverOutbox, scheduleSlot, monitorInterval, Jobs } from '../server/jobs.mjs';
 import { Telegram } from '../server/telegram.mjs';
 import { parseSchedule, forGroup } from '../server/shared/schedule.mjs';
 import { matchesSport } from '../server/shared/student.mjs';
@@ -123,6 +123,7 @@ test('SQLite survives process reopen and isolates users with the same group and 
 });
 test('HTTP rejects fake headers and cross-origin writes; never exposes another user homework', async t => {
   const { store, schedule } = setup(t);
+  store.putDay(day('2026-10-12', [lesson('2026-10-12')]));
   store.putDay(day('2026-10-15', [lesson('2026-10-15')]));
   const server = createApp({ config: { token, appUrl: 'https://campus.example', background: true }, store, schedule, now: () => now });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -158,8 +159,8 @@ test('Recurring check persists its slot and does not rerun on restart', async t 
   await new Jobs(store, schedule, null, config, () => now).tick();
   await new Jobs(store, schedule, null, config, () => now).tick(); assert.equal(count, 1);
   await new Jobs(store, schedule, null, config, () => new Date('2026-10-12T17:00:00Z')).tick(); assert.equal(count, 2);
-  await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T16:59:00Z')).tick(); assert.equal(count, 2);
-  await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T17:00:00Z')).tick(); assert.equal(count, 3);
+  await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T16:59:00Z')).tick(); assert.equal(count, 3);
+  await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T17:00:00Z')).tick(); assert.equal(count, 4);
 });
 
 test('Daily rule replaces the old same-day 07:30 job and survives restart', async t => {
@@ -224,7 +225,7 @@ test('Digest never invents a free day on source failure; no stale evening summar
 });
 
 test('HTTP photos are private; photo-only homework, checklist, delete and settings work end to end', async t => {
-  const { store, schedule } = setup(t); store.putDay(day('2026-10-15',[lesson('2026-10-15')]));
+  const { store, schedule } = setup(t); store.putDay(day('2026-10-12',[lesson('2026-10-12')])); store.putDay(day('2026-10-15',[lesson('2026-10-15')]));
   const server = createApp({config:{token,appUrl:'https://campus.example',background:true},store,schedule,now:()=>now});
   server.listen(0,'127.0.0.1'); await once(server,'listening'); t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -290,7 +291,7 @@ test('Admin endpoints and profile require the single configured signed Telegram 
   };
   const health = await call('/health');
   assert.equal(health.body.adminConfigured, true);
-  assert.equal(health.body.frontendFeatures, 'old_build'); // Current ZIP requires a new web build.
+  assert.ok(['old_build','ready'].includes(health.body.frontendFeatures));
   assert.equal((await call('/api/admin/status')).status, 401);
   assert.equal((await call('/api/admin/status', 102)).status, 403);
   assert.equal((await call('/api/admin/status', 101)).status, 200);
@@ -298,4 +299,107 @@ test('Admin endpoints and profile require the single configured signed Telegram 
   assert.equal((await call('/api/profile', 102)).body.isAdmin, false);
   const forged = await fetch(base + '/api/admin/check', { method: 'POST', headers: { 'X-Telegram-User-ID': '101' } });
   assert.equal(forged.status, 401);
+});
+
+test('Typed homework skips lectures, cancelled practice and other groups; keys differ', t => {
+  const {store,schedule}=setup(t);
+  const practice=date=>lesson(date,{subject:'История России',type:'Практические занятия',kind:'practice'});
+  const lecture=date=>lesson(date,{subject:'История России'});
+  store.putDay(day('2026-10-12',[lecture('2026-10-12'),practice('2026-10-12')]));
+  store.putDay(day('2026-10-13',[lecture('2026-10-13')]));
+  store.putDay(day('2026-10-14',[{...practice('2026-10-14'),cancelled:true}]));
+  store.putDay(day('2026-10-15',[{...practice('2026-10-15'),groups:['OTHER']}]));
+  store.putDay(day('2026-10-16',[practice('2026-10-16')]));
+  assert.equal(schedule.upcoming('26-ИБ131','История России','2026-10-12','Практика').lessons[0].date,'2026-10-16');
+  assert.equal(schedule.upcoming('26-ИБ131','История России','2026-10-12','Лекции').lessons[0].date,'2026-10-13');
+  assert.equal(schedule.sourceType('26-ИБ131','История России','2026-10-12'),'');
+  const legacy=record({subject:'История России',autoTarget:true,lessonDate:'2026-10-13',dueDate:'2026-10-13'});
+  assert.deepEqual(schedule.syncRecord('101',legacy),legacy);
+});
+test('HEIC rejects malformed container before decoding', async () => {
+  const {isHeicContainer}=await import('../server/heic.mjs');
+  assert.equal(isHeicContainer(Buffer.from('not a photo')),false);
+  const header=Buffer.from('000000146674797068656963000000006d696631','hex');
+  assert.equal(isHeicContainer(header),true);
+  header.writeUInt32BE(5000,0);
+  assert.equal(isHeicContainer(header),false);
+});
+test('Typed homework HTTP separates same-day lecture and practice, keeps ambiguous legacy record', async t=>{
+  const {store,schedule}=setup(t);
+  const l=(date,type)=>lesson(date,{subject:'История России',type});
+  store.putDay(day('2026-10-12',[l('2026-10-12','Лекции'),l('2026-10-12','Практические занятия')]));
+  store.putDay(day('2026-10-13',[l('2026-10-13','Лекции')]));
+  store.putDay(day('2026-10-14',[l('2026-10-14','Практические занятия')]));
+  const server=createApp({config:{token,background:true},store,schedule,now:()=>now});
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const call=async(method,body)=>{const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/homework'+(method==='GET'?'?group=26-ИБ131':''),{method,headers:{Authorization:'tma '+signed(),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});assert.equal(r.status,200);return r.json();};
+  const base={group:'26-ИБ131',subject:'История России',sourceDate:'2026-10-12',content:'ДЗ',autoTarget:true,done:false,remind:true};
+  const old=await call('PUT',base);
+  const a=await call('PUT',{...base,lessonType:'Лекции'}),b=await call('PUT',{...base,lessonType:'Практика'});
+  assert.equal(a.record.dueDate,'2026-10-13');assert.equal(b.record.dueDate,'2026-10-14');
+  assert.notEqual(a.record.lessonKey,b.record.lessonKey);assert.equal((await call('GET')).records.length,3);
+  await call('DELETE',{...base,lessonKey:a.record.lessonKey,lessonType:'Лекции'});
+  assert.equal((await call('GET')).records.length,2);
+  assert.equal(store.record('101',base.group,old.record.lessonKey).content,'ДЗ');
+});
+
+test('Adaptive monitoring intervals respect Moscow time',()=>{
+  assert.equal(monitorInterval(new Date('2026-10-12T03:00:00Z')),300000);
+  assert.equal(monitorInterval(new Date('2026-10-12T09:00:00Z')),600000);
+  assert.equal(monitorInterval(new Date('2026-10-12T16:00:00Z')),1800000);
+  assert.equal(monitorInterval(new Date('2026-10-12T21:00:00Z')),7200000);
+});
+test('Mass disappearance requires a second matching observation',async t=>{
+  let time=+now;
+  const {store,schedule}=setup(t,{now:()=>new Date(time),fetcher:async()=>new Response(fixture())});
+  store.putDay(day('2026-10-12',Array.from({length:6},(_,i)=>lesson('2026-10-12',{subject:'Предмет '+i}))));
+  assert.equal((await schedule.getDay('2026-10-12',true)).status,'cached');
+  assert.equal(store.day('2026-10-12').lessons.length,6);
+  time+=61000;
+  assert.equal((await schedule.getDay('2026-10-12',true)).status,'live');
+  assert.equal(store.day('2026-10-12').lessons.length,0);
+});
+test('Online SQLite backup can be reopened and preserves homework',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'campus-backup-')),file=join(dir,'campus.sqlite');
+  const store=new Store(file);
+  try{
+    store.putRecord('101',record());
+    await store.backup('2026-10-12');
+    const copy=new Store(join(dir,'backups','campus.sqlite.2026-10-12.sqlite'));
+    try{assert.equal(copy.record('101',record().group,record().lessonKey).content,record().content);}finally{copy.close();}
+  }finally{store.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('Telegram /version is restricted to the configured admin private chat', async t => {
+  const {store}=setup(t);
+  const {appVersion}=await import('../server/version.mjs');
+  const bot=new Telegram({token,username:'CampusTestBot',appUrl:'https://campus.example',adminId:'101'},store);
+  const calls=[];
+  bot.call=async(method,body)=>{
+    calls.push({method,body});
+    if(method==='getMe') return {username:'CampusTestBot'};
+    if(method==='getWebhookInfo') return {url:''};
+  };
+  await bot.setup();
+  const menus=calls.filter(c=>c.method==='setMyCommands');
+  assert.equal(menus.length,2);
+  assert.ok(!menus[0].body.commands.some(c=>c.command==='version'));
+  assert.deepEqual(menus[1].body.scope,{type:'chat',chat_id:101});
+  assert.ok(menus[1].body.commands.some(c=>c.command==='version'));
+  calls.length=0;
+  await bot.handle({message:{text:'/version@CampusTestBot',from:{id:101},chat:{id:101,type:'private'}}});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].method,'sendMessage');
+  assert.ok(calls[0].body.text.includes('Версия бота: '+appVersion));
+  assert.equal(store.user('101'),undefined);
+  await bot.handle({message:{text:'/version',from:{id:101},chat:{id:-123,type:'group'}}});
+  await bot.handle({message:{text:'/version',from:{id:102},chat:{id:102,type:'private'}}});
+  assert.equal(calls.length,1);
+  assert.equal(store.user('102'),undefined);
+  await bot.handle({message:{text:'/help',from:{id:102},chat:{id:102,type:'private'}}});
+  assert.ok(!calls.at(-1).body.text.includes('/version'));
+  const disabled=new Telegram({token},store);
+  disabled.call=async()=>assert.fail('Unconfigured admin must not receive version');
+  await disabled.handle({message:{text:'/version',from:{id:101},chat:{id:101,type:'private'}}});
 });

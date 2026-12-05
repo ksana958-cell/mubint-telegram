@@ -1,8 +1,16 @@
 import { addDays, normalizeGroup } from "./schedule.mjs";
 const normalized = (value) => value.trim().toLowerCase().replace(/\s+/g, " ");
-export const homeworkKey = (lesson) => JSON.stringify([lesson.date, normalized(lesson.subject)]);
-export function nextSubjectLessons(lessons, group, subject, after) {
-    const sorted = lessons.filter(l => l.date > after && !l.cancelled && normalized(l.subject) === normalized(subject) && l.groups.some(g => normalizeGroup(g) === normalizeGroup(group))).sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+export function lessonTypeKey(type) {
+  const value = (type || "").trim().toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ");
+  if (/^лекц/.test(value)) return "lecture";
+  if (/^практи/.test(value)) return "practice";
+  if (/^семинар/.test(value)) return "seminar";
+  if (/^лаборатор/.test(value)) return "lab";
+  return value;
+}
+export const homeworkKey = (lesson) => JSON.stringify([lesson.date, normalized(lesson.subject), ...(lessonTypeKey(lesson.type) ? [lessonTypeKey(lesson.type)] : [])]);
+export function nextSubjectLessons(lessons, group, subject, after, type) {
+    const sorted = lessons.filter(l => l.date > after && !l.cancelled && normalized(l.subject) === normalized(subject) && (!type || lessonTypeKey(l.type) === lessonTypeKey(type)) && l.groups.some(g => normalizeGroup(g) === normalizeGroup(group))).sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
     // Consecutive pairs of the same subject on one day form one homework deadline.
     return sorted.filter((l, index) => index === 0 || l.date !== sorted[index - 1].date);
 }

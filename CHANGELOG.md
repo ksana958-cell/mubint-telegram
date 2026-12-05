@@ -1,0 +1,12 @@
+# 2.1.0 — Stability Update
+
+- Telegram command `/version` reports the running package version only to the configured `ADMIN_TELEGRAM_ID` in a private chat, with an admin-only command menu. Version is also exposed by /health and startup logs.
+- HEIC/HEIF upload with server-side JPEG conversion (ImageMagick/libheif).
+- Homework keys and deadlines distinguish lesson types; legacy records retained.
+- Adaptive checks of the next two days, daily 14-day scan, mass-removal confirmation.
+- Daily verified SQLite backup, seven retained copies in the database volume.
+- Admin backup status and delivery-error count; build checks and regression tests.
+
+## Deployment
+
+Test the branch first, including a real HEIC upload on Android, before merging into main. Docker installs the HEIC decoder. Keep the existing DATABASE_PATH and persistent volume. Backups are local to that volume, not off-site. Before deployment, copy the existing database to separate storage. Ambiguous old homework retains its original identity and deadline; specify its lesson type in the homework editor. No credentials are required in GitHub.

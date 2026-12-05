@@ -36,6 +36,7 @@ export function PhotoGallery({ ids, onRemove, disabled = false }: { ids: string[
   if (!ids.length) return null;
   return <><div className="photo-grid">{ids.map((id, i) => <div className="photo-tile" key={id}><button type="button" className="photo-open" onClick={() => setOpened(i)} aria-label={`Открыть фото задания ${i + 1}`}><Photo id={id} alt={`Фото задания ${i + 1}`} /><span><ZoomIn size={13} /> {i + 1}</span></button>{onRemove && <button type="button" className="photo-remove" disabled={disabled} onClick={() => onRemove(id)} aria-label={`Убрать фото ${i + 1}`}><X size={15} /></button>}</div>)}</div>{opened !== null && ids[opened] && <PhotoViewer ids={ids} initial={opened} onClose={() => setOpened(null)} />}</>;
 }
+function isHeic(file: File) { return /\.(heic|heif|hif)$/i.test(file.name) || /^image\/(heic|heif)(-sequence)?$/i.test(file.type); }
 async function compressPhoto(file: File) {
   if (file.size > 35 * 1024 * 1024) throw new Error('Исходное фото больше 35 МБ. Выбери снимок поменьше.');
   if (!file.type.startsWith('image/') && !/\.(heic|heif|jpe?g|png|webp)$/i.test(file.name)) throw new Error('Выбери фотографию из галереи.');
@@ -65,8 +66,11 @@ export function PhotoPicker({ photos, setPhotos, disabled, onBusy }: { photos: s
     try {
       for (let i = 0; i < files.length; i++) {
         setProgress(`Загружаем фото ${i + 1} из ${files.length}…`);
-        const blob = await compressPhoto(files[i]); if (request.signal.aborted) return;
-        const response = await apiFetch('/api/photos', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob, signal: request.signal });
+        const file = files[i];
+        if (file.size > 35 * 1024 * 1024) throw new Error('Исходное фото больше 35 МБ.');
+        const heic = isHeic(file);
+        const blob = heic ? file : await compressPhoto(file); if (request.signal.aborted) return;
+        const response = await apiFetch('/api/photos', { method: 'POST', headers: { 'Content-Type': heic ? 'image/heic' : 'image/jpeg' }, body: blob, signal: request.signal });
         const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Не удалось загрузить фото.');
         next.push(data.id); setPhotos([...next]);
       }
@@ -76,7 +80,7 @@ export function PhotoPicker({ photos, setPhotos, disabled, onBusy }: { photos: s
   return <section className="photo-picker" aria-label="Фотографии задания"><div className="field-heading"><strong>Фотографии задания</strong><span>{photos.length} / 6</span></div>
     <PhotoGallery ids={photos} disabled={disabled || !!progress} onRemove={id => setPhotos(photos.filter(p => p !== id))} />
     <div className="photo-buttons"><button type="button" className="secondary-button" disabled={disabled || !!progress || photos.length >= 6} onClick={() => camera.current?.click()}><Camera size={17} />Снять фото</button><button type="button" className="secondary-button" disabled={disabled || !!progress || photos.length >= 6} onClick={() => gallery.current?.click()}><ImagePlus size={17} />Из галереи</button></div>
-    <input type="file" accept="image/*" capture="environment" ref={camera} hidden onChange={e => void upload(e.currentTarget)} /><input type="file" accept="image/*" multiple ref={gallery} hidden onChange={e => void upload(e.currentTarget)} />
+    <input type="file" accept="image/*,.heic,.heif,.hif" capture="environment" ref={camera} hidden onChange={e => void upload(e.currentTarget)} /><input type="file" accept="image/*,.heic,.heif,.hif" multiple ref={gallery} hidden onChange={e => void upload(e.currentTarget)} />
     <p className="editor-hint">Сними задание с проектора. Фото можно увеличить; текст к нему необязателен. После прикрепления нажми «Сохранить задание».</p>
     {progress && <p className="upload-progress" role="status"><LoaderCircle size={15} className="spinning" />{progress}</p>}{error && <p className="homework-error" role="alert">{error}</p>}
   </section>;

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { addDays, forGroup, normalizeGroup } from './shared/schedule.mjs';
 import { reminderDue, matchesSport, changedFields } from './shared/student.mjs';
-const scheduleRule = 'daily-20:00-Moscow';
+const scheduleRule = 'adaptive-v2.1';
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const shortDate = date => new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'long' }).format(new Date(`${date}T12:00:00Z`));
 const trimMessage = text => text.length > 4000 ? text.slice(0, 3920) + '\n…Все подробности в приложении.' : text;
@@ -16,6 +16,10 @@ export function scheduleSlot(now, anchor = '2026-10-12') {
   const available = time >= '20:00' ? date : addDays(date, -1);
   return available < anchor ? null : available;
 }
+export function monitorInterval(now) {
+  const {time}=moscowClock(now), h=Number(time.slice(0,2));
+  return (h>=6 && h<9 ? 5 : h>=9 && h<18 ? 10 : h>=18 && h<23 ? 30 : 120)*60000;
+}
 function taskSummary(record) {
   const lines = [record.content, ...(record.checklist || []).map(x => `${x.done ? '☑' : '☐'} ${x.text}`)];
   if (record.photos?.length) lines.push(`📷 Фото задания: ${record.photos.length}. Открой ДЗ, чтобы посмотреть.`);
@@ -29,7 +33,7 @@ export function queueReminders(store, schedule, now = new Date()) {
     if (!user?.chat_id || !user.notifications || record.done || !record.remind || record.remindedAt || !reminderDue(record.dueDate, date)) continue;
     const id = hash([userId, record.group, record.lessonKey, record.version]);
     store.enqueue(id, userId, { type: 'homework', group: record.group, key: record.lessonKey, version: record.version,
-      text: trimMessage(`📚 ДЗ к ${shortDate(record.dueDate)}\n${record.subject}\nГруппа ${record.group}\n\n${taskSummary(record)}`) });
+      text: trimMessage(`📚 ДЗ к ${shortDate(record.dueDate)}\n${record.subject}${record.lessonType ? ' · '+record.lessonType : ''}\nГруппа ${record.group}\n\n${taskSummary(record)}`) });
   }
 }
 export function queueChanges(store, now = new Date()) {
@@ -132,16 +136,20 @@ export class Jobs {
     try {
       const now = this.now(), { date } = moscowClock(now), slot = scheduleSlot(now, this.config.anchor);
       const check = this.store.state('schedule-job', {}), first = !this.store.state('warmup-done');
-      if (first || (slot && (check.slot !== slot || check.rule !== scheduleRule)) || (slot && check.partial && now.getTime() >= (check.retryAt || 0))) {
+      if (first || check.rule !== scheduleRule || (slot && check.slot !== slot) || now.getTime() >= (check.retryAt || 0)) {
         this.store.setState('schedule-job', { rule: scheduleRule, slot, partial: true, retryAt: now.getTime() + 900000 });
-        const result = await this.schedule.check(date);
+        const full = first || check.slot !== slot || check.rule !== scheduleRule || !!check.fullRetry;
+        const result = await this.schedule.check(date, full ? 14 : 2);
         this.store.setState('warmup-done', true);
-        this.store.setState('schedule-job', { rule: scheduleRule, slot, partial: result.status !== 'completed', retryAt: this.now().getTime() + 900000 });
+        this.store.setState('schedule-job', { rule: scheduleRule, slot, partial: result.status !== 'completed', fullRetry: full && result.status !== 'completed', retryAt: this.now().getTime() + (result.status !== 'completed' ? Math.max(900000, monitorInterval(now)) : monitorInterval(now)) });
       }
       queueReminders(this.store, this.schedule, this.now());
       await queueDigests(this.store, this.schedule, this.now());
       queueChanges(this.store, this.now());
       if (this.telegram) await deliverOutbox(this.store, this.telegram, this.now());
+      if (this.store.backup && this.store.state('backup')?.date !== date) {
+        try { await this.store.backup(date); } catch { console.error('Резервная копия не создана.'); }
+      }
       if (this.store.state('photo-cleanup') !== date) { this.store.cleanPhotos(this.now()); this.store.setState('photo-cleanup', date); }
     } finally { this.busy = false; }
   }
