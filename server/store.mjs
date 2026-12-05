@@ -4,7 +4,7 @@ import { matchesSport } from './shared/student.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { mkdir, rename, readdir, rm } from 'node:fs/promises';
-export const defaultSettings = { appearance: 'system', changeAlerts: true, morningEnabled: false, morningTime: '07:30', schoolDaysOnly: true, cleanChat: 'smart', seasonMode: 'auto', animations: true };
+export const defaultSettings = { appearance: 'system', changeAlerts: true, morningEnabled: false, morningTime: '07:30', schoolDaysOnly: true, cleanChat: 'smart', seasonMode: 'auto', animations: true, lessonLead: -1, examLead: -1, weeklyDigest:false, overdueAlerts:false, quietEnabled:false, quietStart:'23:00', quietEnd:'07:00' };
 export class Store {
   constructor(path) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -23,6 +23,8 @@ export class Store {
       CREATE INDEX IF NOT EXISTS photos_owner ON photos(user_id);
       CREATE TABLE IF NOT EXISTS telegram_messages (user_id TEXT NOT NULL, chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, kind TEXT NOT NULL, sent_at INTEGER NOT NULL, body TEXT NOT NULL, next_attempt INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id,message_id));
       CREATE INDEX IF NOT EXISTS telegram_cleanup ON telegram_messages(deleted,next_attempt,sent_at);
+      CREATE TABLE IF NOT EXISTS study_items (user_id TEXT NOT NULL, group_code TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(user_id,group_code,id));
+      CREATE TABLE IF NOT EXISTS study_files (user_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(user_id,id));
       CREATE TABLE IF NOT EXISTS notification_reads (user_id TEXT NOT NULL, change_id INTEGER NOT NULL, PRIMARY KEY(user_id,change_id));
     `);
     // Additive migration: existing homework JSON and delivery history stay intact.
@@ -69,11 +71,12 @@ export class Store {
   ownsPhoto(user, id) { return !!this.db.prepare('SELECT id FROM photos WHERE user_id=? AND id=?').get(user, id); }
   photoBytes(user) { return this.db.prepare('SELECT COALESCE(SUM(length(data)),0) AS n FROM photos WHERE user_id=?').get(user).n; }
   putPhoto(user, id, mime, bytes, createdAt) { this.db.prepare('INSERT INTO photos VALUES(?,?,?,?,?)').run(id, user, mime, bytes, createdAt); }
-  photoReferenced(user, id) { return this.db.prepare('SELECT body FROM homework WHERE user_id=?').all(user).some(r => (JSON.parse(r.body).photos || []).includes(id)); }
+  photoReferenced(user, id) { return [...this.db.prepare('SELECT body FROM homework WHERE user_id=?').all(user),...this.db.prepare('SELECT body FROM study_items WHERE user_id=?').all(user)].some(r => (JSON.parse(r.body).photos || []).includes(id)); }
   deletePhoto(user, id) { if (this.photoReferenced(user, id)) return false; this.db.prepare('DELETE FROM photos WHERE user_id=? AND id=?').run(user, id); return true; }
   cleanPhotos(now) {
     const cutoff = new Date(now.getTime() - 86400000).toISOString();
     const used = new Set(this.allHomework().flatMap(({ userId, record }) => (record.photos || []).map(id => JSON.stringify([userId, id]))));
+    for(const row of this.db.prepare('SELECT user_id,body FROM study_items').all())for(const id of JSON.parse(row.body).photos||[])used.add(JSON.stringify([row.user_id,id]));
     for (const row of this.db.prepare('SELECT id,user_id FROM photos WHERE created_at<?').all(cutoff)) {
       if (!used.has(JSON.stringify([row.user_id, row.id]))) this.db.prepare('DELETE FROM photos WHERE user_id=? AND id=?').run(row.user_id, row.id);
     }

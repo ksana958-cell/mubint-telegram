@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { cleanTelegramChat } from './clean-chat.mjs';
+import { studySnapshot } from './study.mjs';
 import { addDays, forGroup, normalizeGroup } from './shared/schedule.mjs';
 import { reminderDue, matchesSport, changedFields } from './shared/student.mjs';
 const scheduleRule = 'adaptive-v2.1';
@@ -31,10 +32,14 @@ export function queueReminders(store, schedule, now = new Date()) {
   if (!after730) return;
   for (const { userId, record: original } of store.allHomework()) {
     const record = schedule.syncRecord(userId, original), user = store.user(userId);
-    if (!user?.chat_id || !user.notifications || record.done || !record.remind || record.remindedAt || !reminderDue(record.dueDate, date)) continue;
-    const id = hash([userId, record.group, record.lessonKey, record.version]);
-    store.enqueue(id, userId, { type: 'homework', group: record.group, key: record.lessonKey, version: record.version,
-      text: trimMessage(`📚 ДЗ к ${shortDate(record.dueDate)}\n${record.subject}${record.lessonType ? ' · '+record.lessonType : ''}\nГруппа ${record.group}\n\n${taskSummary(record)}`) });
+    if (!user?.chat_id || !user.notifications || record.done || !record.remind || !record.dueDate || record.dueDate<date) continue;
+    const offsets=record.reminderOffsets??[record.reminderDays??3],sent=record.sentReminderOffsets??(record.remindedAt?offsets:[]);
+    const eligible=offsets.filter(n=>!sent.includes(n)&&record.dueDate<=addDays(date,n)).sort((a,b)=>a-b);
+    if(!eligible.length)continue;
+    const offset=eligible[0];
+    const id = hash([userId, record.group, record.lessonKey, record.version, ...(record.reminderOffsets?.length>1?[offset]:[])]);
+    store.enqueue(id, userId, { type: 'homework', group: record.group, key: record.lessonKey, version: record.version, offset, eligible,
+      text: trimMessage(`📚 ДЗ к ${shortDate(record.dueDate)}\n${record.title ? record.title+'\n' : ''}${record.subject}${record.lessonType ? ' · '+record.lessonType : ''}\nГруппа ${record.group}\n\n${taskSummary(record)}`) });
   }
 }
 export function queueChanges(store, now = new Date()) {
@@ -109,26 +114,73 @@ export async function queueDigests(store, schedule, now = new Date()) {
     } catch (e) { store.db.exec('ROLLBACK'); throw e; }
   }
 }
+export function quietAt(settings,time){
+ if(!settings.quietEnabled||settings.quietStart===settings.quietEnd)return false;
+ return settings.quietStart<settings.quietEnd?time>=settings.quietStart&&time<settings.quietEnd:time>=settings.quietStart||time<settings.quietEnd;
+}
+export function queueStudyNotifications(store,now=new Date()){
+ const {date,time}=moscowClock(now),current=minute(time);
+ for(const user of store.users()){
+  if(!user.notifications||!user.chat_id||!user.group_code)continue;
+  const settings=store.settings(user.id),group=user.group_code,sport=user.sport;
+  const enqueue=(type,identity,body)=>store.enqueue(hash([type,user.id,identity]),user.id,{type,group,sport,date,...body});
+  const day=store.day(date),lessons=forGroup(day?.status==='unavailable'?[]:day?.lessons||[],group).filter(l=>!l.cancelled&&matchesSport(l,sport));
+  if(settings.lessonLead>0)for(const l of lessons){
+   const delta=minute(l.start)-current;
+   if(delta>0&&delta<=settings.lessonLead)enqueue('lesson',[date,l.start,l.subject,l.type],{lesson:l,lead:settings.lessonLead,text:'⏰ Скоро пара\n'+l.subject+'\n'+l.start+' · '+(l.room||'Аудитория не указана')});
+  }
+  if(current>=450&&(settings.examLead>0||settings.weeklyDigest||settings.overdueAlerts)){
+   const snapshot=studySnapshot(store,user.id,group,sport,date);
+   if(settings.examLead>0)for(const l of snapshot.exams.filter(l=>l.date>=date&&l.date<=addDays(date,settings.examLead)&&(l.date!==date||l.start>time)&&!/консультаци/i.test(l.type))){
+    if(snapshot.items.some(i=>i.kind==='exam'&&i.examKey===l.examKey&&i.done))continue;
+    enqueue('exam',[l.date,l.examKey,settings.examLead],{lesson:l,lead:settings.examLead,text:'🎓 Приближается '+l.type.toLowerCase()+'\n'+l.subject+'\n'+shortDate(l.date)+' · '+l.start});
+   }
+   const tasks=store.records(user.id,group);
+   if(settings.overdueAlerts)for(const r of tasks.filter(r=>!r.done&&r.dueDate&&r.dueDate<date&&r.dueDate>=addDays(date,-7))){
+    enqueue('overdue',[r.lessonKey,r.dueDate],{key:r.lessonKey,due:r.dueDate,text:'📚 Просрочено: '+(r.title||r.subject)+'\nСрок: '+shortDate(r.dueDate)});
+   }
+   if(settings.weeklyDigest&&new Date(date+'T12:00:00Z').getUTCDay()===0&&current>=1080){
+    const from=addDays(date,-6),next=addDays(date,7),due=tasks.filter(r=>r.dueDate>=from&&r.dueDate<=date);
+    const count=(a,b)=>snapshot.lessons.filter(l=>l.date>=a&&l.date<=b).length;
+    const known=(a,b)=>snapshot.knownDays.filter(d=>d>=a&&d<=b).length;
+    enqueue('weekly',date,{text:'📊 Итоги недели\n'+shortDate(from)+' — '+shortDate(date)+'\nПар по расписанию: '+count(from,date)+' (известно '+known(from,date)+'/7 дней)\nДЗ к этой неделе: '+due.filter(r=>r.done).length+'/'+due.length+' выполнено\nСледующая неделя: '+count(addDays(date,1),next)+' известных пар ('+known(addDays(date,1),next)+'/7 дней)'});
+   }
+  }
+ }
+}
+function studyStale(store,body,user,settings,clock){
+ if(!user||user.group_code!==body.group||user.sport!==body.sport)return true;
+ if(body.type==='weekly')return !settings.weeklyDigest||body.date!==clock.date;
+ if(body.type==='overdue'){const r=store.record(user.id,body.group,body.key);return !settings.overdueAlerts||!r||r.done||r.dueDate!==body.due||r.dueDate>=clock.date||r.dueDate<addDays(clock.date,-7);}
+ const l=body.lesson,lead=body.type==='lesson'?settings.lessonLead:settings.examLead;
+ if(!l||lead!==body.lead||lead<=0)return true;
+ const day=store.day(l.date);
+ if(!day||day.status==='unavailable'||!forGroup(day.lessons,body.group).some(x=>!x.cancelled&&matchesSport(x,body.sport)&&x.subject===l.subject&&x.type===l.type&&x.start===l.start))return true;
+ if(body.type==='lesson')return l.date!==clock.date||minute(l.start)<=minute(clock.time);
+ return l.date<clock.date||(l.date===clock.date&&l.start<=clock.time)||studySnapshot(store,user.id,body.group,body.sport,clock.date).items.some(i=>i.kind==='exam'&&i.examKey===l.examKey&&i.done);
+}
 export async function deliverOutbox(store, telegram, now = new Date()) {
   const clock = moscowClock(now);
   const pending = store.db.prepare("SELECT * FROM outbox WHERE status='pending' AND next_attempt<=? ORDER BY rowid LIMIT 15").all(now.getTime());
   for (const item of pending) {
     const body = JSON.parse(item.body), user = store.user(item.user_id), settings = store.settings(item.user_id);
     const record = body.type === 'homework' ? store.record(item.user_id, body.group, body.key) : null;
-    const stale = body.type === 'homework' ? !record || record.version !== body.version || record.done || !record.remind || record.remindedAt || !record.dueDate || record.dueDate < clock.date
+    const stale = body.type === 'homework' ? !record || record.version !== body.version || record.done || !record.remind || (record.sentReminderOffsets??(record.remindedAt?(record.reminderOffsets??[record.reminderDays??3]):[])).includes(body.offset??record.reminderDays??3) || !record.dueDate || record.dueDate < clock.date
       : body.type === 'schedule' ? !settings.changeAlerts || body.date < clock.date || user?.group_code !== body.group || user?.sport !== body.sport
       : body.type === 'digest' ? !settings.morningEnabled || settings.morningTime !== body.morningTime || body.date !== clock.date || minute(clock.time) - minute(body.morningTime) > 120 || user?.group_code !== body.group || user?.sport !== body.sport
-      : true;
+      : ['lesson','exam','weekly','overdue'].includes(body.type) ? studyStale(store,body,user,settings,clock) : true;
     if (stale || !user?.notifications || !user?.chat_id) { store.db.prepare("UPDATE outbox SET status='cancelled' WHERE id=?").run(item.id); continue; }
+    if(body.type==='homework'&&body.offset!==undefined&&record?.reminderOffsets?.some(n=>n<body.offset&&record.dueDate<=addDays(clock.date,n)&&!(record.sentReminderOffsets||[]).includes(n))){store.db.prepare("UPDATE outbox SET status='cancelled' WHERE id=?").run(item.id);continue;}
+    if(body.type!=='schedule'&&quietAt(settings,clock.time)){store.db.prepare('UPDATE outbox SET next_attempt=? WHERE id=?').run(now.getTime()+60000,item.id);continue;}
     try {
       const sent = await telegram.call('sendMessage', { chat_id: user.chat_id, text: body.text,
-        reply_markup: telegram.keyboard(body.type === 'homework' ? 'homework' : body.type === 'schedule' ? 'changes' : 'today', body.date || record?.dueDate) });
+        reply_markup: telegram.keyboard(['homework','overdue','exam'].includes(body.type) ? 'homework' : body.type === 'schedule' ? 'changes' : 'today', body.date || record?.dueDate) });
       const current = body.type === 'homework' ? store.record(item.user_id, body.group, body.key) : null;
       store.db.exec('BEGIN');
       try {
         store.db.prepare("UPDATE outbox SET status='sent' WHERE id=?").run(item.id);
         store.rememberMessage(item.user_id,user.chat_id,sent?.message_id,body.type,now.getTime(),body);
-        if (current && current.version === body.version) store.putRecord(item.user_id, { ...current, remindedAt: now.toISOString() });
+        if (current && current.version === body.version) store.putRecord(item.user_id, { ...current, remindedAt: now.toISOString(), sentReminderOffsets:[...new Set([...(current.sentReminderOffsets??[]),...(body.eligible??[body.offset??current.reminderDays??3])])] });
         store.db.exec('COMMIT');
       } catch (e) { store.db.exec('ROLLBACK'); throw e; }
     } catch (error) {
@@ -156,6 +208,7 @@ export class Jobs {
       queueReminders(this.store, this.schedule, this.now());
       await queueDigests(this.store, this.schedule, this.now());
       queueChanges(this.store, this.now());
+      queueStudyNotifications(this.store,this.now());
       if (this.telegram) { await deliverOutbox(this.store, this.telegram, this.now()); await cleanTelegramChat(this.store,this.telegram,this.now()); }
       if (this.store.backup && this.store.state('backup')?.date !== date) {
         try { await this.store.backup(date); } catch { console.error('Резервная копия не создана.'); }

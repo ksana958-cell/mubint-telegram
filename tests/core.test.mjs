@@ -485,3 +485,59 @@ test('Telegram records welcome and help as distinct service lifetimes',async t=>
   const rows=store.db.prepare("SELECT kind,body FROM telegram_messages WHERE kind='service' ORDER BY message_id").all();
   assert.deepEqual(rows.map(r=>JSON.parse(r.body).command),['/start','/help']);
 });
+
+test('Independent task keys allow several assignments on the same pair and standalone no-deadline tasks',async t=>{
+ const {store,schedule}=setup(t);const server=createApp({config:{token,background:true},store,schedule,now:()=>now});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+ const call=async(body)=>{const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/homework',{method:'PUT',headers:{Authorization:'tma '+signed(),'Content-Type':'application/json'},body:JSON.stringify(body)});assert.equal(r.status,200,await r.clone().text());return (await r.json()).record;};
+ const base={...record(),expectedRevision:null,autoTarget:false,lessonDate:'2026-10-15',title:'Доклад',priority:'high',reminderDays:7,links:['https://example.com']};
+ const key=i=>'task:00000000-0000-4000-8000-00000000000'+i;
+ const a=await call({...base,lessonKey:key(1)}),b=await call({...base,lessonKey:key(2),title:'Реферат'}),c=await call({...base,lessonKey:key(3),subject:'Личное дело',standalone:true,lessonDate:''});
+ assert.notEqual(a.lessonKey,b.lessonKey);assert.equal(c.dueDate,'');assert.equal(store.records('101',base.group).length,3);assert.equal(a.reminderDays,7);
+});
+
+test('Study records and documents are authenticated, isolated, versioned and survive legacy schema',async t=>{
+ const {store,schedule}=setup(t);const server=createApp({config:{token,background:true},store,schedule,now:()=>now});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+ const root='http://127.0.0.1:'+server.address().port+'/api/study',group='26-ИБ131',headers=id=>({Authorization:'tma '+signed(id),'Content-Type':'application/json'});
+ const task={group,id:'00000000-0000-4000-8000-000000000001',kind:'plan',title:'Подготовка',date:'2026-10-12',start:'15:00',end:'16:00',expectedRevision:null};
+ const saved=await fetch(root,{method:'PUT',headers:headers(101),body:JSON.stringify(task)});assert.equal(saved.status,200);const item=(await saved.json()).item;
+ assert.equal((await fetch(root,{method:'PUT',headers:headers(101),body:JSON.stringify(task)})).status,409);
+ const file=await fetch(root+'/files?'+new URLSearchParams({group,subject:'Экономика',name:'test.pdf'}),{method:'POST',headers:{Authorization:'tma '+signed(101)},body:Buffer.from('%PDF-1.4 test')});assert.equal(file.status,201);const doc=(await file.json()).item;
+ assert.equal((await fetch(root+'/files/'+doc.fileId,{headers:headers(102)})).status,404);
+ assert.equal(await (await fetch(root+'/files/'+doc.fileId,{headers:headers(101)})).text(),'%PDF-1.4 test');
+ const list=async id=>(await (await fetch(root+'?group='+encodeURIComponent(group),{headers:headers(id)})).json()).items;
+ assert.equal((await list(101)).length,2);assert.equal((await list(102)).length,0);
+ assert.equal((await fetch(root,{method:'DELETE',headers:headers(101),body:JSON.stringify({...item,group,expectedRevision:item.revision})})).status,200);
+ assert.equal((await list(101)).length,1);
+});
+
+test('Study notifications are opt-in, deduplicated and respect quiet hours',async t=>{
+ const {store}=setup(t);const {queueStudyNotifications,quietAt}=await import('../server/jobs.mjs');store.startUser({id:'101'},'101');store.preferences('101','26-ИБ131','all');
+ const l=lesson('2026-10-12');store.putDay(day(l.date,[l]));
+ const before=new Date('2026-10-12T05:20:00Z');
+ queueStudyNotifications(store,before);assert.equal(store.db.prepare('SELECT count(*) n FROM outbox').get().n,0);
+ store.updateSettings('101',{lessonLead:15,quietEnabled:true,quietStart:'23:00',quietEnd:'09:00'});
+ queueStudyNotifications(store,before);queueStudyNotifications(store,before);assert.equal(store.db.prepare('SELECT count(*) n FROM outbox').get().n,1);
+ let sent=0;const tg={call:async()=>{sent++;},keyboard:()=>undefined};await deliverOutbox(store,tg,before);assert.equal(sent,0);
+ assert.ok(quietAt(store.settings('101'),'23:30'));assert.ok(!quietAt(store.settings('101'),'10:00'));
+ store.updateSettings('101',{quietEnabled:false});await deliverOutbox(store,tg,new Date(+before+61000));assert.equal(sent,1);
+});
+
+test('Several homework reminders are independent and catch-up sends only the nearest',async t=>{
+ const {store,schedule}=setup(t);store.startUser({id:'101'},'101');store.preferences('101','26-ИБ131','all');
+ const r=record({dueDate:'2026-10-19',lessonDate:'2026-10-19',reminderOffsets:[0,1,3,7],sentReminderOffsets:[]});store.putRecord('101',r);
+ let sent=0;const tg={call:async()=>{sent++;},keyboard:()=>undefined};
+ for(const date of ['2026-10-12','2026-10-16','2026-10-18','2026-10-19']){const time=new Date(date+'T04:30:00Z');queueReminders(store,schedule,time);await deliverOutbox(store,tg,time);queueReminders(store,schedule,time);await deliverOutbox(store,tg,time);}
+ assert.equal(sent,4);assert.deepEqual(store.record('101',r.group,r.lessonKey).sentReminderOffsets,[7,3,1,0]);
+});
+
+test('Linked documents remain private and cannot be deleted while referenced by homework',async t=>{
+ const {store,schedule}=setup(t);const server=createApp({config:{token,background:true},store,schedule,now:()=>now});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+ const root='http://127.0.0.1:'+server.address().port,group='26-ИБ131',headers=id=>({Authorization:'tma '+signed(id),'Content-Type':'application/json'});
+ const upload=await fetch(root+'/api/study/files?'+new URLSearchParams({group,subject:'Экономика',name:'test.pdf'}),{method:'POST',headers:{Authorization:'tma '+signed(101)},body:Buffer.from('%PDF-1.4 test')});assert.equal(upload.status,201);const item=(await upload.json()).item;
+ const data={...record(),materialIds:[item.id],expectedRevision:null};
+ const save=id=>fetch(root+'/api/homework',{method:'PUT',headers:headers(id),body:JSON.stringify(data)});
+ assert.equal((await save(102)).status,400);assert.equal((await save(101)).status,200);
+ const remove=()=>fetch(root+'/api/study',{method:'DELETE',headers:headers(101),body:JSON.stringify({...item,group,expectedRevision:item.revision})});
+ assert.equal((await remove()).status,409);
+ store.deleteRecord('101',group,data.lessonKey);assert.equal((await remove()).status,200);
+});

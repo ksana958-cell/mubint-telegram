@@ -70,6 +70,7 @@ export class ScheduleService {
     return { lessons: lessonType ? nextSubjectLessons(days.flatMap(d => d.lessons), group, subject, sourceDate, lessonType).slice(0, 8) : [], dates: days.map(d => d.date) };
   }
   syncRecord(userId, record) {
+    if(record.standalone)return record;
     const lessonType = record.lessonType || this.sourceType(record.group, record.subject, record.sourceDate);
     // Keep legacy identity, attachments and manual deadlines. Ambiguous legacy records are never retargeted.
     if (!lessonType) return record;
@@ -80,7 +81,7 @@ export class ScheduleService {
     }
     if (target === record.lessonDate && lessonType === record.lessonType) return record;
     const changed = { ...record, lessonType, lessonDate: target, dueDate: target,
-      ...(target !== record.lessonDate ? {version: randomUUID(), remindedAt: null, updatedAt: this.now().toISOString()} : {}) };
+      ...(target !== record.lessonDate ? {version: randomUUID(), remindedAt: null, sentReminderOffsets:[], updatedAt: this.now().toISOString()} : {}) };
     this.store.putRecord(userId, changed);
     return changed;
   }

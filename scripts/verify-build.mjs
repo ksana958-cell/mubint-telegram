@@ -7,7 +7,7 @@ if (!file) throw new Error('web/index.html не подключает собра�
 const bundle = resolve('web/assets', file[1]);
 if (!existsSync(bundle)) throw new Error(`Не найден JS: ${bundle}`);
 const js = readFileSync(bundle, 'utf8');
-const required = ['campus-2.2.1-clean-chat', 'Просмотрено', 'Админ-панель', '/api/admin/status'];
+const required = ['campus-2.3.0-productivity', 'Просмотрено', 'Админ-панель', '/api/admin/status'];
 for (const phrase of required) if (!js.includes(phrase)) {
   throw new Error(`Сборка УСТАРЕЛА: ${file[1]} не содержит «${phrase}». Выполни npm ci && npm run build.`);
 }

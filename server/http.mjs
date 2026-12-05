@@ -4,6 +4,7 @@ import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { appVersion } from './version.mjs';
+import { studyApi } from './study.mjs';
 import { convertHeic, isHeicContainer } from './heic.mjs';
 import { validateInitData } from './auth.mjs';
 import { normalizeGroup, validDate, forGroup, addDays, moscowToday } from './shared/schedule.mjs';
@@ -42,11 +43,13 @@ async function readPhoto(request) {
 }
 function settingsValue(data) {
   const result = {};
-  for (const key of ['changeAlerts', 'morningEnabled', 'schoolDaysOnly', 'animations']) if (key in data) { if (typeof data[key] !== 'boolean') throw bad('Проверь настройки уведомлений.'); result[key] = data[key]; }
+  for (const key of ['changeAlerts', 'morningEnabled', 'schoolDaysOnly', 'animations', 'weeklyDigest','overdueAlerts','quietEnabled']) if (key in data) { if (typeof data[key] !== 'boolean') throw bad('Проверь настройки уведомлений.'); result[key] = data[key]; }
   if ('appearance' in data) { if (!['system', 'light', 'dark'].includes(data.appearance)) throw bad('Выбери тему оформления.'); result.appearance = data.appearance; }
   if ('morningTime' in data) { if (typeof data.morningTime !== 'string' || !/^(0[5-9]|1[01]):[0-5]\d$/.test(data.morningTime)) throw bad('Выбери время сводки с 05:00 до 11:59 МСК.'); result.morningTime = data.morningTime; }
   if ('cleanChat' in data) { if (!['classic','smart','minimal'].includes(data.cleanChat)) throw bad('Выбери режим чата.'); result.cleanChat=data.cleanChat; }
   if ('seasonMode' in data) { if (!['auto','winter','spring','summer','autumn','classic'].includes(data.seasonMode)) throw bad('Выбери сезон.'); result.seasonMode=data.seasonMode; }
+  for(const [key,allowed] of [['lessonLead',[-1,5,10,15,30]],['examLead',[-1,1,3,7,14]]])if(key in data){if(!allowed.includes(data[key]))throw bad('Проверь время напоминания.');result[key]=data[key];}
+  for(const key of ['quietStart','quietEnd'])if(key in data){if(typeof data[key]!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(data[key]))throw bad('Проверь тихие часы.');result[key]=data[key];}
   return result;
 }
 // For /health: check the exact JS selected by web/index.html, not stale assets beside it.
@@ -56,7 +59,7 @@ async function frontendStatus(webDir) {
     const entry = html.match(/src="\/assets\/([a-zA-Z0-9_.-]+\.js)"/);
     if (!entry) return 'not_built';
     const js = await readFile(resolve(webDir, 'assets', entry[1]), 'utf8');
-    return js.includes('campus-2.2.1-clean-chat') ? 'ready' : 'old_build';
+    return js.includes('campus-2.3.0-productivity') ? 'ready' : 'old_build';
   } catch { return 'not_built'; }
 }
 export function createApp({ config, store, schedule, webDir = fileURLToPath(new URL('../web', import.meta.url)), now = () => new Date() }) {
@@ -103,7 +106,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         }
         if (path === '/api/monitor/status' && method === 'GET') return json(schedule.monitor(groupValue(params.get('group')), config));
         const photoPath = path.match(/^\/api\/photos\/([a-f0-9-]{36})$/);
-        if (!['/api/profile', '/api/settings', '/api/subjects', '/api/photos', '/api/homework', '/api/homework/next', '/api/admin/status', '/api/admin/check', '/api/notifications'].includes(path) && !photoPath) throw bad('Страница не найдена.', 404);
+        if (!['/api/profile', '/api/settings', '/api/subjects', '/api/photos', '/api/homework', '/api/homework/next', '/api/admin/status', '/api/admin/check', '/api/notifications'].includes(path) && !photoPath && !/^\/api\/study(?:\/files(?:\/[a-f0-9-]{36})?)?$/.test(path)) throw bad('Страница не найдена.', 404);
         const header = request.headers.authorization || '';
         const user = validateInitData(header.startsWith('tma ') ? header.slice(4) : '', config.token, now().getTime());
         if (!user) throw bad('Открой приложение кнопкой в Telegram-боте. Если оно уже открыто, закрой и запусти снова.', 401);
@@ -123,6 +126,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         }
         let profile = store.touchUser(user);
         if (user.allowsWrite && !profile.chat_id) { store.db.prepare('UPDATE users SET chat_id=? WHERE id=?').run(user.id, user.id); profile = store.user(user.id); }
+        if(path.startsWith('/api/study')) return await studyApi({path,params,method,request,response,json,user,store,profile,now,readJson,bad,groupValue,dateValue});
         if (path === '/api/notifications') {
           const group=groupValue(params.get('group') || profile.group_code);
           const sport=profile.group_code===group ? profile.sport : 'all';
@@ -193,14 +197,16 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         const requestedType = typeValue(data.lessonType);
         const explicitKey = typeof data.lessonKey === 'string' ? data.lessonKey : '';
         const explicitRecord = explicitKey ? store.record(user.id, group, explicitKey) : null;
+        const independentKey = /^task:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(explicitKey);
+        if(independentKey && !explicitRecord && (method!=='PUT'||data.expectedRevision!==null)) throw bad('Задание не найдено или уже удалено.',409);
         if (explicitRecord && homeworkKey({date: explicitRecord.sourceDate, subject: explicitRecord.subject}) !== legacyKey) throw bad('Задание не соответствует паре.');
         // Old clients use the old identity. New clients use the discipline + exact lesson type.
-        const lessonType = requestedType || explicitRecord?.lessonType || (!requestedType ? store.record(user.id, group, legacyKey)?.lessonType : '') || schedule.sourceType(group, subject, sourceDate);
+        const lessonType = (data.standalone || explicitRecord?.standalone) ? '' : requestedType || explicitRecord?.lessonType || (!requestedType ? store.record(user.id, group, legacyKey)?.lessonType : '') || schedule.sourceType(group, subject, sourceDate);
         const typedKey = homeworkKey({date:sourceDate, subject, type:lessonType});
         const legacy = store.record(user.id, group, legacyKey);
         const legacyType = legacy?.lessonType || (legacy ? schedule.sourceType(group, subject, sourceDate) : '');
         const matchingLegacy = legacy && lessonType && lessonTypeKey(legacyType) === lessonTypeKey(lessonType);
-        const lessonKey = explicitRecord ? explicitKey : requestedType ? (store.record(user.id, group, typedKey) ? typedKey : matchingLegacy ? legacyKey : typedKey) : legacyKey;
+        const lessonKey = explicitRecord || independentKey ? explicitKey : requestedType ? (store.record(user.id, group, typedKey) ? typedKey : matchingLegacy ? legacyKey : typedKey) : legacyKey;
         if (explicitKey && !explicitRecord && explicitKey !== lessonKey) throw bad('Задание изменилось. Обнови список.', 409);
         const existing=store.record(user.id,group,lessonKey);
         if (Object.hasOwn(data,'expectedRevision') && data.expectedRevision !== (existing ? existing.editRevision || existing.updatedAt : null)) throw bad('Задание изменилось на другом устройстве. Скопируй свой текст, обнови список и открой задание заново.',409);
@@ -208,21 +214,30 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         if (method !== 'PUT') throw bad('Метод не поддерживается.', 405);
         if (typeof data.content !== 'string' || data.content.length > 4000 || typeof data.done !== 'boolean' || typeof data.autoTarget !== 'boolean' || typeof data.remind !== 'boolean') throw bad('Добавь задание до 4000 символов и проверь параметры.');
         const previous = store.record(user.id, group, lessonKey);
+        const standalone=data.standalone ?? previous?.standalone ?? false;
+        const title=data.title ?? previous?.title ?? '', priority=data.priority ?? previous?.priority ?? 'normal', reminderDays=data.reminderDays ?? previous?.reminderDays ?? 3, links=data.links ?? previous?.links ?? [];
+        if(typeof standalone!=='boolean'||(previous && standalone!==!!previous.standalone)||typeof title!=='string'||title.length>160||!['low','normal','high'].includes(priority)||![0,1,3,7,14].includes(reminderDays)||!Array.isArray(links)||links.length>10||links.some(x=>typeof x!=='string'||x.length>1500||!/^https?:\/\/[^\s]+$/i.test(x)))throw bad('Проверь название, приоритет, ссылки и напоминание.');
+        const offsets=data.reminderOffsets??previous?.reminderOffsets??[reminderDays];
+        if(!Array.isArray(offsets)||!offsets.length||offsets.length>5||new Set(offsets).size!==offsets.length||offsets.some(n=>![0,1,3,7,14].includes(n)))throw bad('Выбери от одного до пяти сроков напоминания.');
+        const reminderOffsets=offsets.slice().sort((a,b)=>a-b);
+        const materialIds=data.materialIds??previous?.materialIds??[];
+        if(!Array.isArray(materialIds)||materialIds.length>10||new Set(materialIds).size!==materialIds.length||materialIds.some(id=>typeof id!=='string'||!store.db.prepare("SELECT 1 FROM study_items WHERE user_id=? AND group_code=? AND id=? AND json_extract(body,'$.kind')='material'").get(user.id,group,id)))throw bad('Выбери до 10 своих материалов из библиотеки.');
+        if(standalone && data.autoTarget)throw bad('Для личного дела выбери дату вручную.');
         const photos = data.photos ?? previous?.photos ?? [], checklist = data.checklist ?? previous?.checklist ?? [];
         if (!Array.isArray(photos) || photos.length > 6 || new Set(photos).size !== photos.length || photos.some(id => typeof id !== 'string' || !store.ownsPhoto(user.id, id))) throw bad('Можно прикрепить до 6 своих фотографий. Если загрузка прервалась, прикрепи фото ещё раз.');
         if (!Array.isArray(checklist) || checklist.length > 30 || new Set(checklist.map(x => x?.id)).size !== checklist.length || checklist.some(x => !x || typeof x.id !== 'string' || !/^[\w-]{1,80}$/.test(x.id) || typeof x.text !== 'string' || !x.text.trim() || x.text.length > 240 || typeof x.done !== 'boolean')) throw bad('В списке может быть до 30 пунктов, по 240 символов каждый.');
         const items = checklist.map(({ id, text, done }) => ({ id, text: text.trim(), done }));
-        if (!data.content.trim() && !photos.length && !items.length) throw bad('Добавь текст, фотографию или пункт списка.');
+        if (!title.trim() && !data.content.trim() && !photos.length && !items.length && !links.length && !materialIds.length) throw bad('Добавь текст, фотографию или пункт списка.');
         if (!previous && store.db.prepare('SELECT count(*) AS n FROM homework WHERE user_id=?').get(user.id).n >= 1000) throw bad('Лимит: 1000 личных заданий. Удали ненужные записи.');
         let target;
         if (data.autoTarget && data.done && previous) target = previous.lessonDate;
         else if (data.autoTarget) target = lessonType ? schedule.upcoming(group, subject, sourceDate, lessonType).lessons[0]?.date || '' : previous?.lessonDate || '';
-        else { target = dateValue(data.lessonDate); if (target <= sourceDate && previous?.lessonDate !== target) throw bad('Выбери дату следующего занятия.'); }
+        else { target = independentKey || previous?.standalone ? (data.lessonDate ? dateValue(data.lessonDate) : '') : dateValue(data.lessonDate); if (!independentKey && !standalone && target <= sourceDate && previous?.lessonDate !== target) throw bad('Выбери дату следующего занятия.'); }
         const content = data.content.trim();
         const taskText = list => JSON.stringify((list || []).map(({ id, text }) => [id, text]));
-        const changed = !previous || lessonTypeKey(previous.lessonType) !== lessonTypeKey(lessonType) || previous.content !== content || previous.dueDate !== target || previous.remind !== data.remind || JSON.stringify(previous.photos || []) !== JSON.stringify(photos) || taskText(previous.checklist) !== taskText(items);
-        const record = { group, lessonKey, subject, ...(lessonType ? { lessonType } : {}), sourceDate, lessonDate: target, dueDate: target, content, photos, checklist: items, done: data.done, autoTarget: data.autoTarget, remind: data.remind,
-          updatedAt: now().toISOString(), editRevision: randomUUID(), version: changed ? randomUUID() : previous.version, remindedAt: changed ? null : previous.remindedAt };
+        const changed = !previous || lessonTypeKey(previous.lessonType) !== lessonTypeKey(lessonType) || previous.content !== content || previous.dueDate !== target || previous.remind !== data.remind || (previous.reminderDays??3)!==reminderDays || JSON.stringify(previous.reminderOffsets??[previous.reminderDays??3])!==JSON.stringify(reminderOffsets) || (previous.title||'')!==title.trim() || JSON.stringify(previous.photos || []) !== JSON.stringify(photos) || taskText(previous.checklist) !== taskText(items);
+        const record = { group, lessonKey, subject, ...(lessonType ? { lessonType } : {}), sourceDate, lessonDate: target, dueDate: target, content, title:title.trim(), priority, standalone, reminderDays, reminderOffsets, materialIds, links, completedAt:data.done?(previous?.done?previous.completedAt||null:now().toISOString()):null, photos, checklist: items, done: data.done, autoTarget: data.autoTarget, remind: data.remind,
+          updatedAt: now().toISOString(), editRevision: randomUUID(), version: changed ? randomUUID() : previous.version, remindedAt: changed ? null : previous.remindedAt, sentReminderOffsets:changed?[]:(previous.sentReminderOffsets??(previous.remindedAt?[previous.reminderDays??3]:[])) };
         store.putRecord(user.id, record);
         return json({ record: publicRecord(record) });
       }
