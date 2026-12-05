@@ -57,7 +57,7 @@ async function frontendStatus(webDir) {
     const entry = html.match(/src="\/assets\/([a-zA-Z0-9_.-]+\.js)"/);
     if (!entry) return 'not_built';
     const js = await readFile(resolve(webDir, 'assets', entry[1]), 'utf8');
-    return js.includes('campus-2.2.1-clean-chat') ? 'ready' : 'old_build';
+    return js.includes('campus-2.3.0-productivity') ? 'ready' : 'old_build';
   } catch { return 'not_built'; }
 }
 export function createApp({ config, store, schedule, webDir = fileURLToPath(new URL('../web', import.meta.url)), now = () => new Date() }) {

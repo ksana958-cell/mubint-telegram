@@ -1,0 +1,61 @@
+import {useState,useEffect,useRef} from 'react';
+import {apiFetch} from './telegram';
+import {PhotoPicker,PhotoGallery} from './photos';
+import {addDays,monday,type Lesson} from '@/lib/schedule';
+import type {Homework} from '@/lib/student';
+type Item={id:string;kind:'material'|'exam'|'plan';subject:string;title:string;content:string;date:string;start:string;end:string;examKey:string;done:boolean;topics:{text:string;done:boolean}[];photos:string[];link:string;revision?:string;fileId?:string;fileName?:string};
+type Snapshot={items:Item[];exams:(Lesson&{examKey:string})[];lessons:Lesson[];knownDays:string[]};
+const empty:Snapshot={items:[],exams:[],lessons:[],knownDays:[]};
+const fresh=(kind:Item['kind'],subject='',date=''):Item=>({id:crypto.randomUUID(),kind,subject,title:'',content:'',date,start:'15:00',end:'16:00',examKey:'',done:false,topics:[],photos:[],link:''});
+export function useStudy(group:string|null,refresh:number){
+ const [data,setData]=useState<Snapshot>(empty),[loaded,setLoaded]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
+ const scope=useRef(group);scope.current=group;const epoch=useRef(0);
+ useEffect(()=>{if(!group){setLoaded('');setData(empty);return;}const c=new AbortController(),n=epoch.current;setBusy(true);setError('');void apiFetch('/api/study?group='+encodeURIComponent(group),{signal:c.signal}).then(async r=>{const d=await r.json();if(!r.ok||!Array.isArray(d.items))throw Error(d.error||'Не удалось загрузить учебные записи.');return d;}).then(d=>{if(!c.signal.aborted&&n===epoch.current){setData(d);setLoaded(group);}}).catch(e=>{if(!c.signal.aborted)setError(e.message);}).finally(()=>{if(!c.signal.aborted)setBusy(false);});return()=>c.abort();},[group,refresh,revision]);
+ const save=async(item:Item,remove=false)=>{if(!group||loaded!==group)throw Error('Дождись загрузки данных.');const r=await apiFetch('/api/study',{method:remove?'DELETE':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...item,group,expectedRevision:item.revision??null})});const d=await r.json();if(!r.ok)throw Error(d.error);epoch.current++;if(scope.current===group)setData(x=>({...x,items:remove?x.items.filter(i=>i.id!==item.id):[...x.items.filter(i=>i.id!==item.id),d.item]}));};
+ const upload=async(file:File,subject:string)=>{if(!group||loaded!==group)throw Error('Дождись загрузки данных.');if(file.size>15*1024*1024)throw Error('Максимальный размер файла — 15 МБ.');const r=await apiFetch('/api/study/files?'+new URLSearchParams({group,subject,name:file.name}),{method:'POST',body:file});const d=await r.json();if(!r.ok)throw Error(d.error);epoch.current++;if(scope.current===group)setData(x=>({...x,items:[...x.items,d.item]}));};
+ return {...(loaded===group?data:empty),ready:!!group&&loaded===group,error,busy,save,upload,reload:()=>setRevision(n=>n+1)};
+}
+export type StudyStore=ReturnType<typeof useStudy>;
+function EntryEditor({item,store,close}:{item:Item;store:StudyStore;close:()=>void}){
+ const [draft,setDraft]=useState(item),[busy,setBusy]=useState(false),[uploading,setUploading]=useState(false),[error,setError]=useState('');
+ const patch=(p:Partial<Item>)=>setDraft(d=>({...d,...p}));
+ const save=async(remove=false)=>{setBusy(true);setError('');try{await store.save(draft,remove);close();}catch(e){setError(e instanceof Error?e.message:'Ошибка сохранения.');}finally{setBusy(false);}};
+ return <form className="settings-card study-editor" onSubmit={e=>{e.preventDefault();void save();}}>
+ <label className="campus-select">Название<input value={draft.title} maxLength={200} required={draft.kind!=='exam'} onChange={e=>patch({title:e.target.value})}/></label>
+ {draft.kind!=='exam'&&<label className="campus-select">Предмет<input value={draft.subject} maxLength={300} onChange={e=>patch({subject:e.target.value})}/></label>}
+ {draft.kind==='plan'&&<div className="study-time"><label className="campus-select">Дата<input type="date" required value={draft.date} onChange={e=>patch({date:e.target.value})}/></label><label className="campus-select">Начало<input type="time" required value={draft.start} onChange={e=>patch({start:e.target.value})}/></label><label className="campus-select">Конец<input type="time" required value={draft.end} onChange={e=>patch({end:e.target.value})}/></label></div>}
+ <label className="campus-select">Заметки<textarea rows={4} maxLength={8000} value={draft.content||''} onChange={e=>patch({content:e.target.value})}/></label>
+ {draft.kind!=='plan'&&<><label className="campus-select">Ссылка<input type="url" value={draft.link||''} onChange={e=>patch({link:e.target.value})}/></label><PhotoPicker photos={draft.photos||[]} setPhotos={photos=>patch({photos})} disabled={busy} onBusy={setUploading}/></>}
+ {draft.kind==='exam'&&<><h3>Темы подготовки</h3>{(draft.topics||[]).map((t,i)=><div className="checklist-row" key={i}><input type="checkbox" checked={t.done} onChange={e=>patch({topics:draft.topics.map((v,j)=>j===i?{...v,done:e.target.checked}:v)})}/><input aria-label={'Тема '+(i+1)} value={t.text} required maxLength={240} onChange={e=>patch({topics:draft.topics.map((v,j)=>j===i?{...v,text:e.target.value}:v)})}/><button type="button" className="text-button" onClick={()=>patch({topics:draft.topics.filter((_,j)=>j!==i)})}>×</button></div>)}<button type="button" className="secondary-button" disabled={draft.topics.length>=80} onClick={()=>patch({topics:[...draft.topics,{text:'',done:false}]})}>Добавить тему</button><label className="settings-toggle"><span>Сдано (отмечаю сам)</span><input type="checkbox" checked={draft.done} onChange={e=>patch({done:e.target.checked})}/></label></>}
+ {error&&<p role="alert">{error}</p>}<div className="editor-actions"><button className="save-homework" disabled={busy||uploading} type="submit">Сохранить</button><button type="button" className="text-button" disabled={busy||uploading} onClick={close}>Закрыть</button>{item.revision&&<button type="button" className="text-button" disabled={busy||uploading} onClick={()=>{if(confirm('Удалить запись?'))void save(true);}}>Удалить</button>}</div></form>;
+}
+export function StudyPanel({store,kind,today,subject='',onClose}:{store:StudyStore;kind:Item['kind'];today:string;subject?:string;onClose?:()=>void}){
+ const [edit,setEdit]=useState<Item|null>(null),[filter,setFilter]=useState(subject),[error,setError]=useState(''),[uploading,setUploading]=useState(false);
+ const norm=(x:string)=>x.trim().toLowerCase();
+ const items=store.items.filter(i=>i.kind===kind&&(!filter||norm(i.subject).includes(norm(filter))));
+ const exams=store.exams.filter(e=>e.date>=today&&(!filter||norm(e.subject).includes(norm(filter))));
+ const unique=exams.filter((e,i)=>exams.findIndex(v=>v.examKey===e.examKey)===i);
+ const download=async(item:Item)=>{try{const r=await apiFetch('/api/study/files/'+item.fileId);if(!r.ok)throw Error('Файл недоступен.');const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=item.fileName||'document';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){setError(e instanceof Error?e.message:'Ошибка скачивания.');}};
+ return <section className="study-panel"><div className="notification-head"><div><h2>{kind==='exam'?'Моя сессия':kind==='material'?'Учебные материалы':'Личный планировщик'}</h2><p>{kind==='exam'?'Зачёты, экзамены и консультации по загруженному расписанию.':kind==='material'?'Личные заметки, фотографии, документы и ссылки.':'Личные события не меняют расписание академии.'}</p></div>{onClose&&<button className="text-button" onClick={onClose}>Назад</button>}</div>
+ {!store.ready?<p role="status">{store.error||'Загружаем…'} <button className="text-button" onClick={store.reload}>Повторить</button></p>:<>
+ <label className="campus-select">Поиск по предмету<input value={filter} onChange={e=>setFilter(e.target.value)}/></label>
+ {kind!=='exam'&&<button className="secondary-button" onClick={()=>setEdit(fresh(kind,filter,today))}>{kind==='plan'?'+ Личное дело':'+ Материал'}</button>}
+ {kind==='material'&&<label className="campus-select">Документ · до 15 МБ<input type="file" accept=".pdf,.docx,.pptx,.xlsx" disabled={uploading} onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;setUploading(true);setError('');try{await store.upload(file,filter||'Без предмета');}catch(e){setError(e instanceof Error?e.message:'Ошибка загрузки.');}finally{setUploading(false);}}}/></label>}
+ {error&&<p role="alert">{error}</p>}
+ {edit&&<EntryEditor key={edit.id} item={edit} store={store} close={()=>setEdit(null)}/>}
+ {kind==='exam'&&<><div className="today-metrics"><div><small>Предстоящие</small><strong>{unique.length}</strong></div><div><small>Сдано (отметки)</small><strong>{items.filter(i=>i.done).length}</strong></div></div>{unique.map(e=>{const item=items.find(i=>i.examKey===e.examKey);const topics=item?.topics||[];return <article className="task-card" key={e.examKey}><small>{e.type} · {e.date} · {e.start}</small><h3>{e.subject}</h3><p>{e.room||'Аудитория не указана'}</p><progress max={Math.max(1,topics.length)} value={topics.filter(t=>t.done).length}/><p>{item?.done?'Сдано':topics.length?topics.filter(t=>t.done).length+' / '+topics.length+' тем':'Темы пока не добавлены'}</p><button className="secondary-button" onClick={()=>setEdit(item||{...fresh('exam',e.subject,e.date),title:e.type,examKey:e.examKey})}>Подготовка</button></article>})}{!unique.length&&<p>Предстоящие события пока не найдены в загруженных датах.</p>}</>}
+ {items.filter(i=>kind!=='exam'||!unique.some(e=>e.examKey===i.examKey)).sort((a,b)=>(a.date||'').localeCompare(b.date||'')).map(i=><article className="task-card" key={i.id}><small>{i.subject} {i.kind==='plan'?i.date+' · '+i.start+'–'+i.end:i.kind==='exam'?' · Архив подготовки':''}</small><h3>{i.title||i.subject}</h3><p className="task-content">{i.content}</p>{i.link&&<a href={i.link} target="_blank" rel="noopener noreferrer">Открыть ссылку</a>}<PhotoGallery ids={i.photos||[]}/>{i.fileId&&<button className="secondary-button" onClick={()=>void download(i)}>Скачать {i.fileName}</button>}<button className="text-button" onClick={()=>setEdit({...fresh(i.kind),...i})}>Редактировать</button></article>)}
+ {!items.length&&kind!=='exam'&&<p className="editor-hint">Пока нет записей.</p>}</>}
+ </section>;
+}
+export function DayPlans({store,date}:{store:StudyStore;date:string}){
+ const plans=store.items.filter(i=>i.kind==='plan'&&i.date===date).sort((a,b)=>a.start.localeCompare(b.start));const [edit,setEdit]=useState<Item|null>(null);
+ if(!store.ready)return null;
+ return <section className="study-day-plans"><div className="notification-head"><h3>Личные дела</h3><button className="text-button" onClick={()=>setEdit(fresh('plan','',date))}>+ Добавить</button></div>{plans.map(p=><button className="secondary-button" key={p.id} onClick={()=>setEdit(p)}>{p.start}–{p.end} · {p.title}</button>)}{edit&&<EntryEditor key={edit.id} item={edit} store={store} close={()=>setEdit(null)}/>}</section>;
+}
+export function StudyAnalytics({store,tasks,today}:{store:StudyStore;tasks:Homework[];today:string}){
+ const start=monday(today),end=addDays(start,6),days=Array.from({length:7},(_,i)=>addDays(start,i)),lessons=store.lessons.filter(l=>l.date>=start&&l.date<=end);
+ const minutes=lessons.reduce((s,l)=>{const m=(x:string)=>Number(x.slice(0,2))*60+Number(x.slice(3));return s+Math.max(0,m(l.end)-m(l.start));},0);
+ const due=tasks.filter(t=>t.dueDate>=start&&t.dueDate<=end);
+ return <section className="settings-card study-analytics"><h2>Учебная нагрузка недели</h2><p>По загруженному расписанию, не посещаемость. Известно {days.filter(d=>store.knownDays.includes(d)).length} из 7 дней.</p><div className="today-metrics"><div><small>Пар</small><strong>{lessons.length}</strong></div><div><small>Часов</small><strong>{(minutes/60).toFixed(1)}</strong></div><div><small>ДЗ к этой неделе</small><strong>{due.filter(t=>t.done).length}/{due.length}</strong></div></div>{days.map((d,i)=><div className="study-bar" key={d}><span>{['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]}</span><progress max={Math.max(1,...days.map(x=>lessons.filter(l=>l.date===x).length))} value={lessons.filter(l=>l.date===d).length}/><small>{store.knownDays.includes(d)?lessons.filter(l=>l.date===d).length:'—'}</small></div>)}</section>;
+}

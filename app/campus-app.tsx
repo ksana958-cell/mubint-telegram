@@ -17,6 +17,7 @@ import { SettingsPage } from "./settings";
 import { ShareSchedule } from "./share-schedule";
 import { useNotifications, NotificationCenter } from './notifications';
 import { TodayOverview } from './today-overview';
+import {useStudy,StudyPanel,DayPlans,StudyAnalytics} from './study';
 import { Settings2, Share2, UserRound, House } from "lucide-react";
 type Section = "today" | "calendar" | "homework" | "changes" | "subjects" | "settings" | "admin";
 const sports: Array<[SportChoice, string]> = [["all", "Все варианты"], ["pe", "Физкультура"], ["chess", "Шахматы"]];
@@ -104,6 +105,8 @@ export default function CampusApp({ initialGroups }: { initialGroups: string[] }
   const weekTitle = weekStart.slice(0, 7) === week[6].slice(0, 7) ? `${fmt(weekStart, { day: "numeric" })}–${fmt(week[6], { day: "numeric", month: "long" })}` : `${fmt(weekStart, { day: "numeric", month: "short" })} – ${fmt(week[6], { day: "numeric", month: "short" })}`;
   const today = moscowToday();
   const notifications=useNotifications(group,choosing,refreshToken,sportChoice);
+  const study=useStudy(choosing?null:group,refreshToken);
+  const [studyTab,setStudyTab]=useState<'homework'|'exam'|'material'|'plan'>('homework');
   useEffect(()=>{
     if(!group||choosing||!calendarOpen)return;
     const controller=new AbortController();setMonthCounts({});
@@ -300,10 +303,10 @@ export default function CampusApp({ initialGroups }: { initialGroups: string[] }
           {section==='today'&&date===today&&<TodayOverview group={group} day={selectedDay} lessons={activeLessons} now={now} today={today} days={days} sport={sportChoice} tasks={homework.records} ready={homework.ready} onOpenDay={openDay} onTasks={()=>navigate('homework')}/>}
 
           {notice && <div className="notice">{notice}<button onClick={() => setNotice("")} aria-label="Закрыть уведомление"><X size={15} /></button></div>}
-          {section === "homework" && <><div className="settings-shortcuts"><button className="secondary-button" onClick={()=>navigate("subjects")}><BookOpen size={18}/>Мои предметы</button></div><HomeworkBoard key={group} group={group} store={homework} today={today} onOpenDay={openDay} /></>}
-          {section === "subjects" && group && <SubjectsPage key={group} group={group} store={homework} days={days} today={today} sport={sportChoice} onOpenLesson={setOpenedLesson} onHomework={() => navigate("homework")} />}
+          {section === "homework" && <><div className="settings-shortcuts"><button className="secondary-button" onClick={()=>navigate("subjects")}><BookOpen size={18}/>Мои предметы</button></div><div className="task-filter study-tabs">{([['homework','ДЗ'],['exam','Сессия'],['material','Материалы'],['plan','Планы']] as const).map(([v,label])=><button key={v} className={studyTab===v?'active':''} onClick={()=>setStudyTab(v)}>{label}</button>)}</div>{studyTab==='homework'?<HomeworkBoard key={group} group={group} store={homework} today={today} onOpenDay={openDay}/>:<StudyPanel key={group+studyTab} store={study} kind={studyTab} today={today}/>} </>}
+          {section === "subjects" && group && <SubjectsPage key={group} group={group} store={homework} days={days} today={today} sport={sportChoice} onOpenLesson={setOpenedLesson} onHomework={() => navigate("homework")} study={study} />}
           {section === "admin" && currentIsAdmin && <AdminPanel /> }
-          {section === "settings" && <><div className="profile-summary"><div className="profile-avatar"><UserRound size={28}/></div><div><h2>Мой профиль</h2><p>Академия МУБиНТ · {group}</p></div></div><div className="settings-shortcuts"><button className="secondary-button" onClick={()=>setShareOpen(true)}><Share2 size={18}/>Экспорт</button><button className="secondary-button" onClick={() => navigate("subjects")}><BookOpen size={18} />Предметы</button><button className="secondary-button" onClick={() => { openGroups(); scrollTo(); }}><Users size={18} />Моя группа</button></div><SettingsPage />{currentIsAdmin && <button className="secondary-button" onClick={() => navigate("admin")}><Crown size={18} /> Админ-панель</button>}</>}
+          {section === "settings" && <><div className="profile-summary"><div className="profile-avatar"><UserRound size={28}/></div><div><h2>Мой профиль</h2><p>Академия МУБиНТ · {group}</p></div></div><div className="settings-shortcuts"><button className="secondary-button" onClick={()=>setShareOpen(true)}><Share2 size={18}/>Экспорт</button><button className="secondary-button" onClick={() => navigate("subjects")}><BookOpen size={18} />Предметы</button><button className="secondary-button" onClick={() => { openGroups(); scrollTo(); }}><Users size={18} />Моя группа</button></div><StudyAnalytics store={study} tasks={homework.records} today={today}/><SettingsPage />{currentIsAdmin && <button className="secondary-button" onClick={() => navigate("admin")}><Crown size={18} /> Админ-панель</button>}</>}
           <div className="changes-page" hidden={section !== "changes"}>
             {telegram()?.initData ? <NotificationCenter data={notifications} onDay={openDay}/> : monitor ? <MonitorPanel monitor={filteredMonitor} full /> : <div className="homework-access" role="status">{monitorError ? <>История временно недоступна.<button className="text-button" onClick={() => setRefreshToken(n => n + 1)}><RefreshCw size={14} /> Повторить</button></> : "Загружаем историю проверок…"}</div>}
           </div>
@@ -314,6 +317,7 @@ export default function CampusApp({ initialGroups }: { initialGroups: string[] }
             <div hidden={monthMode} className="filter-line"><div className="type-filters" aria-label="Тип занятия">{([['all', 'Все занятия'], ['lecture', 'Лекции'], ['practice', 'Практика'], ['other', 'Другие']] as const).map(([key, name]) => <button key={key} className={filter === key ? "active" : ""} aria-pressed={filter === key} onClick={() => setFilter(key)}>{key !== "all" && <i className={key} />}{name}</button>)}</div><button className={`icon-button refresh-button ${loadingDates.length ? "loading" : ""}`} title="Обновить с сайта вуза" aria-label="Обновить расписание" disabled={loadingDates.length > 0} onClick={() => setRefreshToken(n => n + 1)}><RefreshCw size={16} /></button></div>
             <div hidden={monthMode} className="search-field subject-search"><Search size={16} /><input value={subjectQuery} onChange={e => setSubjectQuery(e.target.value)} placeholder="Предмет, преподаватель или аудитория" aria-label="Поиск по расписанию" />{subjectQuery && <button onClick={() => setSubjectQuery("")} aria-label="Очистить поиск по расписанию"><X size={14} /></button>}</div>
 
+            {scheduleVisible&&!monthMode&&<DayPlans key={date} store={study} date={date}/>}
             <div hidden={monthMode} id="day-lessons" className="days-container" aria-live="polite" aria-busy={loadingDates.length > 0}>{displayDays.map(d => {
               const day = days[d];
               const list = day ? withChanges(day.lessons, d, changes).filter(card => visibleLesson(card.lesson)) : [];
@@ -333,7 +337,7 @@ export default function CampusApp({ initialGroups }: { initialGroups: string[] }
                 const inMonth = d.slice(0, 7) === calendarMonth;
                 if (!inMonth) return <span className="month-spacer" key={d} />;
                 const count = days[d]?.status!== "unavailable" ? days[d]?.lessons.filter(l => !l.cancelled && matchesSport(l, sportChoice)).length ?? monthCounts[d] : monthCounts[d];
-                return <button key={d} onClick={() => { openDay(d); }} className={`month-day ${i % 7 > 4 ? "weekend" : ""} ${d === date ? "selected" : ""} ${d === today ? "current" : ""} ${d >= week[0] && d <= week[6] ? "in-week" : ""}`} aria-label={`${fmt(d, { weekday: "long", day: "numeric", month: "long" })}${count ? `, ${plural(count)}` : ""}`} aria-pressed={d === date} aria-current={d === today ? "date" : undefined}><strong>{Number(d.slice(8))}</strong>{homework.records.some(r=>!r.done&&r.dueDate===d)&&<i className="month-task-dot" title="Есть ДЗ"/>}{typeof count === "number" && count > 0 && <span className="month-class-dots" aria-hidden="true">{Array.from({ length: Math.min(count, 4) }, (_, n) => <i key={n} />)}</span>}</button>;
+                return <button key={d} onClick={() => { openDay(d); }} className={`month-day ${i % 7 > 4 ? "weekend" : ""} ${d === date ? "selected" : ""} ${d === today ? "current" : ""} ${d >= week[0] && d <= week[6] ? "in-week" : ""}`} aria-label={`${fmt(d, { weekday: "long", day: "numeric", month: "long" })}${count ? `, ${plural(count)}` : ""}`} aria-pressed={d === date} aria-current={d === today ? "date" : undefined}><strong>{Number(d.slice(8))}</strong>{(homework.records.some(r=>!r.done&&r.dueDate===d)||study.items.some(i=>i.kind==='plan'&&i.date===d))&&<i className="month-task-dot" title="Есть ДЗ"/>}{typeof count === "number" && count > 0 && <span className="month-class-dots" aria-hidden="true">{Array.from({ length: Math.min(count, 4) }, (_, n) => <i key={n} />)}</span>}</button>;
               })}</div><div className="month-calendar-legend"><span><i className="selected-key" /> Выбрано</span><span><i className="today-key" /> Сегодня</span><span><i className="weekend-key" /> Сб и вс</span><small>Точки — известные занятия и ДЗ. Пустая дата может быть ещё не загружена.</small></div></div>
             </section>
 
@@ -406,7 +410,7 @@ function AdminPanel() {
   return <section className="campus-admin"><h2><Crown size={22} /> Управление Кампусом</h2><p>Доступ только владельцу. Все операции проверяются сервером.</p>
     {data && <div className="admin-stats"><div><strong>{data.users}</strong><span>Пользователей</span></div><div><strong>{data.groups}</strong><span>Групп</span></div><div><strong>{data.homework}</strong><span>Домашних заданий</span></div><div><strong>{data.queued}</strong><span>В очереди уведомлений</span></div></div>}
     <p>Резервная копия: {data?.backup ? `${data.backup.date} · ${data.backup.status === 'ok' ? 'Проверена' : 'Ошибка'}` : 'ещё не создана'}. Ошибки доставки: {data?.failed ?? '—'}.</p>
-    <p>Версия: 2.2.1 · Clean Chat Hotfix</p><p>Последняя проверка: {data?.lastCheck?.checkedAt ? readableUpdated(data.lastCheck.checkedAt) : 'ещё не выполнялась'}. Изменений: {data?.lastCheck?.totalChanges ?? '—'}.</p>
+    <p>Версия: 2.3.0 · Student Productivity</p><p>Последняя проверка: {data?.lastCheck?.checkedAt ? readableUpdated(data.lastCheck.checkedAt) : 'ещё не выполнялась'}. Изменений: {data?.lastCheck?.totalChanges ?? '—'}.</p>
     <button className="secondary-button" disabled={busy} onClick={() => void check()}><RefreshCw size={17} /> {busy ? 'Проверяем…' : 'Проверить расписание сейчас'}</button>
     <button className="secondary-button" onClick={() => void load().catch(e => setError(e.message))}>Обновить статистику</button>
     {error && <p role="alert">{error}</p>}
