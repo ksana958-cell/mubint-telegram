@@ -464,3 +464,24 @@ test('Cleanup retries failed deletions and never tries messages outside the Tele
   await cleanTelegramChat(store,tg,now);await cleanTelegramChat(store,tg,new Date(+now+30000));assert.deepEqual(calls,[1]);
   fail=false;await cleanTelegramChat(store,tg,new Date(+now+61000));assert.deepEqual(calls,[1,1]);
 });
+
+test('Service replies expire at one minute; help and version at five, without touching schedule or digest',async t=>{
+  const {store}=setup(t);const {cleanTelegramChat}=await import('../server/clean-chat.mjs');
+  store.startUser({id:'101'},'101');store.startUser({id:'102'},'102');store.updateSettings('102',{cleanChat:'classic'});
+  for(const [u,id,kind,body] of [['101',1,'command',{}],['101',2,'service',{command:'/start'}],['101',3,'service',{command:'/help'}],['101',4,'version',{}],['101',5,'service',{command:'/settings'}],['101',6,'service',{}],['101',7,'digest',{}],['101',8,'schedule',{changeIds:[1]}],['102',9,'service',{command:'/start'}]])store.rememberMessage(u,u,id,kind,+now,body);
+  const deleted=[];const tg={call:async(method,body)=>{assert.equal(method,'deleteMessage');deleted.push(body.message_id);}};
+  await cleanTelegramChat(store,tg,new Date(+now+59999));assert.deepEqual(deleted,[1]);
+  await cleanTelegramChat(store,tg,new Date(+now+60000));assert.deepEqual(deleted.slice().sort(),[1,2,5,6]);
+  await cleanTelegramChat(store,tg,new Date(+now+299999));assert.equal(deleted.length,4);
+  await cleanTelegramChat(store,tg,new Date(+now+300000));assert.deepEqual(deleted.slice().sort(),[1,2,3,4,5,6]);
+  store.updateSettings('101',{cleanChat:'minimal'});
+  store.rememberMessage('101','101',10,'service',+now+300000,{command:'/start'});
+  await cleanTelegramChat(store,tg,new Date(+now+360000));assert.ok(deleted.includes(10));assert.ok(!deleted.includes(8));
+});
+test('Telegram records welcome and help as distinct service lifetimes',async t=>{
+  const {store}=setup(t);const bot=new Telegram({token,username:'CampusTestBot',appUrl:'https://campus.example'},store);
+  let id=100;bot.call=async(method)=>{assert.equal(method,'sendMessage');return {message_id:++id};};
+  for(const [message_id,command] of [[1,'/start'],[2,'/help']])await bot.handle({message:{message_id,text:command,from:{id:101},chat:{id:101,type:'private'}}});
+  const rows=store.db.prepare("SELECT kind,body FROM telegram_messages WHERE kind='service' ORDER BY message_id").all();
+  assert.deepEqual(rows.map(r=>JSON.parse(r.body).command),['/start','/help']);
+});
