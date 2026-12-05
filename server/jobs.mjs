@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { cleanTelegramChat } from './clean-chat.mjs';
 import { addDays, forGroup, normalizeGroup } from './shared/schedule.mjs';
 import { reminderDue, matchesSport, changedFields } from './shared/student.mjs';
 const scheduleRule = 'adaptive-v2.1';
@@ -51,16 +52,24 @@ export function queueChanges(store, now = new Date()) {
     }
     store.db.exec('BEGIN');
     try {
-      for (const [day, changes] of byDate) {
-        const lines = changes.map(({ change: c }) => {
-          const l = c.after || c.before;
-          const description = c.kind === 'changed' ? changedFields(c).map(f => `${f.label}: ${f.before} → ${f.after}`).join('\n') : `${l.start}–${l.end} · ${l.type} · ${l.room || 'аудитория не указана'}`;
-          return `${c.kind === 'added' ? 'Добавлено' : c.kind === 'removed' ? 'Убрано из расписания' : 'Изменено'}: ${l.subject}\n${description}`;
-        });
-        const id = hash(['schedule', user.id, changes.map(c => c.id)]);
-        store.enqueue(id, user.id, { type: 'schedule', date: day, group: user.group_code, sport: user.sport,
-          text: trimMessage(`🔔 Изменения на ${shortDate(day)}\nГруппа ${user.group_code}\n\n${lines.join('\n\n')}`) });
+      // Combine dates from one check, but split long batches so every event has a visible summary.
+      const header=`🔔 Изменения расписания\nГруппа ${user.group_code}\n\n`;
+      let batch=[], size=header.length;
+      const flush=()=>{
+        if(!batch.length)return;
+        const changeIds=batch.map(r=>r.id), date=batch.at(-1).date;
+        store.enqueue(hash(['schedule',user.id,changeIds]),user.id,{type:'schedule',date,group:user.group_code,sport:user.sport,changeIds,
+          text:header+batch.map(r=>r.line).join('\n\n')});
+        batch=[];size=header.length;
+      };
+      for(const [day,changes] of [...byDate.entries()].sort(([a],[b])=>a.localeCompare(b)))for(const {id,change:c} of changes){
+        const l=c.after||c.before;
+        const description=c.kind==='changed'?changedFields(c).map(f=>`${f.label}: ${f.before} → ${f.after}`).join('\n'):`${l.start}–${l.end} · ${l.type} · ${l.room||'аудитория не указана'}`;
+        const line=trimMessage(`${shortDate(day)} · ${c.kind==='added'?'➕ Добавлено':c.kind==='removed'?'❌ Убрано из расписания':'🔄 Изменено'}: ${l.subject}\n${description}`).slice(0,3200);
+        if(size+line.length+2>3800)flush();
+        batch.push({id,date:day,line});size+=line.length+2;
       }
+      flush();
       store.setChangeCursor(user.id, rows.at(-1).id);
       store.db.exec('COMMIT');
     } catch (e) { store.db.exec('ROLLBACK'); throw e; }
@@ -90,7 +99,7 @@ export async function queueDigests(store, schedule, now = new Date()) {
       if (lessons.length || !s.schoolDaysOnly) {
         const tasks = store.records(user.id, user.group_code).map(r => schedule.syncRecord(user.id, r)).filter(r => !r.done && r.dueDate === date);
         const first = lessons[0], last = lessons.at(-1);
-        const timetable = lessons.length ? `Занятий: ${lessons.length}\nНачало: ${first.start} · Конец: ${last.end}\nПервая пара: ${first.subject}\n${first.online ? 'Онлайн' : 'Аудитория'}: ${first.room || 'не указана'}` : 'На сегодня занятия не опубликованы.';
+        const timetable = lessons.length ? `📅 Занятий: ${lessons.length}\n🕒 Учебный день: ${first.start}–${last.end}\n\nПервая пара: ${first.subject}\n${first.online ? 'Онлайн' : 'Аудитория'}: ${first.room || 'не указана'}` : 'На сегодня занятия не опубликованы.';
         const homework = tasks.length ? `\n\n📚 ДЗ на сегодня:\n${tasks.map(r => `• ${r.subject}: ${taskSummary(r).slice(0, 250)}`).join('\n')}` : '\n\nДЗ на сегодня в приложении нет.';
         store.enqueue(hash(['digest', user.id, date]), user.id, { type: 'digest', date, group: user.group_code, sport: user.sport, morningTime: s.morningTime,
           text: trimMessage(`☀️ Доброе утро! ${shortDate(date)}\nГруппа ${user.group_code}\n\n${timetable}${homework}${day.status !== 'live' ? '\n\n⚠️ Источник недоступен: расписание из сохранённой копии.' : ''}`) });
@@ -112,12 +121,13 @@ export async function deliverOutbox(store, telegram, now = new Date()) {
       : true;
     if (stale || !user?.notifications || !user?.chat_id) { store.db.prepare("UPDATE outbox SET status='cancelled' WHERE id=?").run(item.id); continue; }
     try {
-      await telegram.call('sendMessage', { chat_id: user.chat_id, text: body.text,
-        reply_markup: telegram.keyboard(body.type === 'homework' ? 'homework' : 'today', body.date || record?.dueDate) });
+      const sent = await telegram.call('sendMessage', { chat_id: user.chat_id, text: body.text,
+        reply_markup: telegram.keyboard(body.type === 'homework' ? 'homework' : body.type === 'schedule' ? 'changes' : 'today', body.date || record?.dueDate) });
       const current = body.type === 'homework' ? store.record(item.user_id, body.group, body.key) : null;
       store.db.exec('BEGIN');
       try {
         store.db.prepare("UPDATE outbox SET status='sent' WHERE id=?").run(item.id);
+        store.rememberMessage(item.user_id,user.chat_id,sent?.message_id,body.type,now.getTime(),body);
         if (current && current.version === body.version) store.putRecord(item.user_id, { ...current, remindedAt: now.toISOString() });
         store.db.exec('COMMIT');
       } catch (e) { store.db.exec('ROLLBACK'); throw e; }
@@ -146,7 +156,7 @@ export class Jobs {
       queueReminders(this.store, this.schedule, this.now());
       await queueDigests(this.store, this.schedule, this.now());
       queueChanges(this.store, this.now());
-      if (this.telegram) await deliverOutbox(this.store, this.telegram, this.now());
+      if (this.telegram) { await deliverOutbox(this.store, this.telegram, this.now()); await cleanTelegramChat(this.store,this.telegram,this.now()); }
       if (this.store.backup && this.store.state('backup')?.date !== date) {
         try { await this.store.backup(date); } catch { console.error('Резервная копия не создана.'); }
       }

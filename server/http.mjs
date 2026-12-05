@@ -42,9 +42,11 @@ async function readPhoto(request) {
 }
 function settingsValue(data) {
   const result = {};
-  for (const key of ['changeAlerts', 'morningEnabled', 'schoolDaysOnly']) if (key in data) { if (typeof data[key] !== 'boolean') throw bad('Проверь настройки уведомлений.'); result[key] = data[key]; }
+  for (const key of ['changeAlerts', 'morningEnabled', 'schoolDaysOnly', 'animations']) if (key in data) { if (typeof data[key] !== 'boolean') throw bad('Проверь настройки уведомлений.'); result[key] = data[key]; }
   if ('appearance' in data) { if (!['system', 'light', 'dark'].includes(data.appearance)) throw bad('Выбери тему оформления.'); result.appearance = data.appearance; }
   if ('morningTime' in data) { if (typeof data.morningTime !== 'string' || !/^(0[5-9]|1[01]):[0-5]\d$/.test(data.morningTime)) throw bad('Выбери время сводки с 05:00 до 11:59 МСК.'); result.morningTime = data.morningTime; }
+  if ('cleanChat' in data) { if (!['classic','smart','minimal'].includes(data.cleanChat)) throw bad('Выбери режим чата.'); result.cleanChat=data.cleanChat; }
+  if ('seasonMode' in data) { if (!['auto','winter','spring','summer','autumn','classic'].includes(data.seasonMode)) throw bad('Выбери сезон.'); result.seasonMode=data.seasonMode; }
   return result;
 }
 // For /health: check the exact JS selected by web/index.html, not stale assets beside it.
@@ -54,7 +56,7 @@ async function frontendStatus(webDir) {
     const entry = html.match(/src="\/assets\/([a-zA-Z0-9_.-]+\.js)"/);
     if (!entry) return 'not_built';
     const js = await readFile(resolve(webDir, 'assets', entry[1]), 'utf8');
-    return js.includes('campus-2.1.0-stability') ? 'ready' : 'old_build';
+    return js.includes('campus-2.2.0-design') ? 'ready' : 'old_build';
   } catch { return 'not_built'; }
 }
 export function createApp({ config, store, schedule, webDir = fileURLToPath(new URL('../web', import.meta.url)), now = () => new Date() }) {
@@ -87,9 +89,21 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
           const day = await schedule.getDay(date);
           return json({ ...day, lessons: group ? forGroup(day.lessons, group) : day.lessons });
         }
+        if (path === '/api/next-study-day' && method === 'GET') {
+          const group=groupValue(params.get('group')), after=dateValue(params.get('after')), sport=params.get('sport')||'all';
+          if(!['all','pe','chess'].includes(sport))throw bad('Неверный вид занятия.');
+          const day=store.days(after,addDays(after,42)).find(d=>d.status!=='unavailable'&&forGroup(d.lessons,group).some(l=>!l.cancelled&&matchesSport(l,sport)));
+          return json({date:day?.date||null});
+        }
+        if (path === '/api/calendar' && method === 'GET') {
+          const group=groupValue(params.get('group')), month=params.get('month')||'', sport=params.get('sport')||'all';
+          const start=dateValue(month+'-01'); if(!['all','pe','chess'].includes(sport))throw bad('Неверный вид занятия.');
+          const counts={};for(const day of store.days(addDays(start,-1),addDays(start,30)))if(day.date.startsWith(month)&&day.status!=='unavailable')counts[day.date]=forGroup(day.lessons,group).filter(l=>!l.cancelled&&matchesSport(l,sport)).length;
+          return json({counts});
+        }
         if (path === '/api/monitor/status' && method === 'GET') return json(schedule.monitor(groupValue(params.get('group')), config));
         const photoPath = path.match(/^\/api\/photos\/([a-f0-9-]{36})$/);
-        if (!['/api/profile', '/api/settings', '/api/subjects', '/api/photos', '/api/homework', '/api/homework/next', '/api/admin/status', '/api/admin/check'].includes(path) && !photoPath) throw bad('Страница не найдена.', 404);
+        if (!['/api/profile', '/api/settings', '/api/subjects', '/api/photos', '/api/homework', '/api/homework/next', '/api/admin/status', '/api/admin/check', '/api/notifications'].includes(path) && !photoPath) throw bad('Страница не найдена.', 404);
         const header = request.headers.authorization || '';
         const user = validateInitData(header.startsWith('tma ') ? header.slice(4) : '', config.token, now().getTime());
         if (!user) throw bad('Открой приложение кнопкой в Telegram-боте. Если оно уже открыто, закрой и запусти снова.', 401);
@@ -109,6 +123,27 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         }
         let profile = store.touchUser(user);
         if (user.allowsWrite && !profile.chat_id) { store.db.prepare('UPDATE users SET chat_id=? WHERE id=?').run(user.id, user.id); profile = store.user(user.id); }
+        if (path === '/api/notifications') {
+          const group=groupValue(params.get('group') || profile.group_code);
+          const sport=profile.group_code===group ? profile.sport : 'all';
+          if(method==='GET') {
+            const before=Number(params.get('before') || Number.MAX_SAFE_INTEGER);
+            if(!Number.isSafeInteger(before) || before<=0) throw bad('Неверная страница.');
+            return json(store.notificationPage(user.id,group,sport,before));
+          }
+          if(method==='PUT') {
+            const data=await readJson(request);
+            if(!Array.isArray(data.ids) || data.ids.length>500 || data.ids.some(id=>!Number.isSafeInteger(id)||id<=0)) throw bad('Неверные уведомления.');
+            const ids=data.ids.filter(id=>{
+              const row=store.db.prepare('SELECT body FROM changes WHERE id=?').get(id);
+              if(!row)return false;
+              const c=JSON.parse(row.body);
+              return c.groups.some(g=>normalizeGroup(g)===group) && [c.before,c.after].filter(Boolean).some(l=>matchesSport(l,sport));
+            });
+            store.readChanges(user.id,ids); return json({ids});
+          }
+          throw bad('Метод не поддерживается.',405);
+        }
         if (path === '/api/photos') {
           if (method !== 'POST') throw bad('Метод не поддерживается.', 405);
           const { mime, bytes } = await readPhoto(request);
@@ -167,6 +202,8 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         const matchingLegacy = legacy && lessonType && lessonTypeKey(legacyType) === lessonTypeKey(lessonType);
         const lessonKey = explicitRecord ? explicitKey : requestedType ? (store.record(user.id, group, typedKey) ? typedKey : matchingLegacy ? legacyKey : typedKey) : legacyKey;
         if (explicitKey && !explicitRecord && explicitKey !== lessonKey) throw bad('Задание изменилось. Обнови список.', 409);
+        const existing=store.record(user.id,group,lessonKey);
+        if (Object.hasOwn(data,'expectedRevision') && data.expectedRevision !== (existing ? existing.editRevision || existing.updatedAt : null)) throw bad('Задание изменилось на другом устройстве. Скопируй свой текст, обнови список и открой задание заново.',409);
         if (method === 'DELETE') { store.deleteRecord(user.id, group, lessonKey); return json({ deleted: true, lessonKey }); }
         if (method !== 'PUT') throw bad('Метод не поддерживается.', 405);
         if (typeof data.content !== 'string' || data.content.length > 4000 || typeof data.done !== 'boolean' || typeof data.autoTarget !== 'boolean' || typeof data.remind !== 'boolean') throw bad('Добавь задание до 4000 символов и проверь параметры.');
@@ -185,7 +222,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         const taskText = list => JSON.stringify((list || []).map(({ id, text }) => [id, text]));
         const changed = !previous || lessonTypeKey(previous.lessonType) !== lessonTypeKey(lessonType) || previous.content !== content || previous.dueDate !== target || previous.remind !== data.remind || JSON.stringify(previous.photos || []) !== JSON.stringify(photos) || taskText(previous.checklist) !== taskText(items);
         const record = { group, lessonKey, subject, ...(lessonType ? { lessonType } : {}), sourceDate, lessonDate: target, dueDate: target, content, photos, checklist: items, done: data.done, autoTarget: data.autoTarget, remind: data.remind,
-          updatedAt: now().toISOString(), version: changed ? randomUUID() : previous.version, remindedAt: changed ? null : previous.remindedAt };
+          updatedAt: now().toISOString(), editRevision: randomUUID(), version: changed ? randomUUID() : previous.version, remindedAt: changed ? null : previous.remindedAt };
         store.putRecord(user.id, record);
         return json({ record: publicRecord(record) });
       }

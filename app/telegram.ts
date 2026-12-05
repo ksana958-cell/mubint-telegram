@@ -1,4 +1,4 @@
-import { SEASON_EVENT, themeColors, setAppearance } from './season';
+import { SEASON_EVENT, themeColors, setAppearance, setSeasonPreferences } from './season';
 
 type TelegramApp = {
   initData: string; ready: () => void; expand: () => void; setHeaderColor?: (color: string) => void;
@@ -7,6 +7,7 @@ type TelegramApp = {
   colorScheme?: 'light' | 'dark';
   onEvent?: (event: string, callback: () => void) => void;
   offEvent?: (event: string, callback: () => void) => void;
+  HapticFeedback?: {selectionChanged?:()=>void};
   addToHomeScreen?: () => void;
   checkHomeScreenStatus?: (callback: (status: 'unsupported' | 'unknown' | 'added' | 'missed') => void) => void;
 };
@@ -50,6 +51,7 @@ export async function initializeTelegram() {
     namespace = data.user.id;
     currentIsAdmin = data.isAdmin === true;
     if (['system', 'light', 'dark'].includes(data.settings?.appearance)) setAppearance(data.settings.appearance);
+    setSeasonPreferences(data.settings?.seasonMode || 'auto',data.settings?.animations !== false);
     if (data.group) {
       storage.setItem('mubint.group', data.group);
       let choices: Record<string, string> = {};

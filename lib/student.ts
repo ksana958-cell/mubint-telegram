@@ -5,12 +5,13 @@ export type Appearance = "system" | "light" | "dark";
 export interface UserSettings {
   appearance: Appearance; changeAlerts: boolean; morningEnabled: boolean;
   morningTime: string; schoolDaysOnly: boolean;
+  cleanChat?: 'classic' | 'smart' | 'minimal'; seasonMode?: 'auto' | 'winter' | 'spring' | 'summer' | 'autumn' | 'classic'; animations?: boolean;
 }
 export interface ChecklistItem { id: string; text: string; done: boolean }
 export interface Homework {
   group: string; lessonKey: string; subject: string; lessonDate: string;
   dueDate: string; content: string; done: boolean; updatedAt: string;
-  sourceDate: string; autoTarget: boolean; remind: boolean; remindedAt?: string | null;
+  sourceDate: string; editRevision?: string; autoTarget: boolean; remind: boolean; remindedAt?: string | null;
   photos?: string[]; checklist?: ChecklistItem[]; lessonType?: string;
 }
 const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");

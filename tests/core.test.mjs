@@ -183,7 +183,7 @@ test('Change alerts match group and sport, show before/after, dedupe across rest
   queueChanges(store, now); queueChanges(store, now);
   const outbox = store.db.prepare('SELECT * FROM outbox').all(); assert.equal(outbox.length, 1); assert.equal(outbox[0].user_id, '101');
   const text = JSON.parse(outbox[0].body).text; assert.match(text, /301 → 402/); assert.match(text, /08:30–10:00 → 10:15–11:45/); assert.doesNotMatch(text, /Физическая культура/);
-  let sent = 0; const tg = { call: async () => { sent++; }, keyboard: (section, date) => { assert.equal(section, 'today'); assert.equal(date, '2026-10-13'); } };
+  let sent = 0; const tg = { call: async () => { sent++; }, keyboard: (section, date) => { assert.equal(section, 'changes'); assert.equal(date, '2026-10-13'); } };
   await deliverOutbox(store, tg, now); await deliverOutbox(store, tg, now); assert.equal(sent, 1);
 });
 
@@ -208,7 +208,7 @@ test('Morning digest respects chosen time, sport, due homework and once-per-day 
   await queueDigests(store, schedule, new Date('2026-10-12T05:09:00Z')); assert.equal(fetches, 0);
   const morning = new Date('2026-10-12T05:10:00Z'); await queueDigests(store, schedule, morning); await queueDigests(store, schedule, morning);
   assert.equal(fetches, 1); const row = store.db.prepare('SELECT body FROM outbox').get(), body = JSON.parse(row.body);
-  assert.match(body.text, /Занятий: 2/); assert.match(body.text, /Начало: 08:30 · Конец: 13:30/); assert.match(body.text, /Аудитория: 301/); assert.match(body.text, /Фото задания: 1/); assert.match(body.text, /Решить задачу/);
+  assert.match(body.text, /Занятий: 2/); assert.match(body.text, /Учебный день: 08:30–13:30/); assert.match(body.text, /Аудитория: 301/); assert.match(body.text, /Фото задания: 1/); assert.match(body.text, /Решить задачу/);
   let sent = 0; await deliverOutbox(store, { call: async () => { sent++; }, keyboard: () => undefined }, morning);
   await queueDigests(store, schedule, new Date('2026-10-12T05:11:00Z')); assert.equal(sent, 1); assert.equal(store.db.prepare("SELECT status FROM outbox").get().status, 'sent');
 });
@@ -402,4 +402,65 @@ test('Telegram /version is restricted to the configured admin private chat', asy
   const disabled=new Telegram({token},store);
   disabled.call=async()=>assert.fail('Unconfigured admin must not receive version');
   await disabled.handle({message:{text:'/version',from:{id:101},chat:{id:101,type:'private'}}});
+});
+
+test('Clean chat preserves unread changes and classic mode; digest replacement is safe',async t=>{
+  const {store}=setup(t);const {cleanTelegramChat}=await import('../server/clean-chat.mjs');
+  store.startUser({id:'101'},'101');store.startUser({id:'102'},'102');
+  store.updateSettings('102',{cleanChat:'classic'});
+  const ms=+now;
+  for(const [u,id,kind,age,body] of [['101',1,'digest',24,{}],['101',2,'digest',0,{}],['101',3,'schedule',1,{changeIds:[7,8]}],['101',4,'version',1,{}],['102',5,'command',1,{}]])store.rememberMessage(u,u,id,kind,ms-age*3600000,body);
+  const deleted=[]; const tg={call:async(method,body)=>{assert.equal(method,'deleteMessage');deleted.push(body.message_id);}};
+  await cleanTelegramChat(store,tg,now);assert.deepEqual(deleted.sort(),[1,4]);
+  store.updateSettings('101',{cleanChat:'minimal'});store.readChanges('101',[7]);await cleanTelegramChat(store,tg,now);assert.ok(!deleted.includes(3));
+  store.readChanges('101',[8]);await cleanTelegramChat(store,tg,now);assert.ok(deleted.includes(3));assert.ok(!deleted.includes(5));assert.ok(!deleted.includes(2));
+});
+test('Notification reads are isolated by user and history is retained',t=>{
+  const {store}=setup(t); const l=lesson('2026-10-12');
+  store.putChange({kind:'added',date:l.date,groups:l.groups,after:l,detectedAt:now.toISOString()});
+  const first=store.notificationPage('101','26-ИБ131','all').rows[0];assert.equal(first.read,false);
+  store.readChanges('101',[first.id]);assert.equal(store.notificationPage('101','26-ИБ131','all').rows[0].read,true);
+  assert.equal(store.notificationPage('102','26-ИБ131','all').rows[0].read,false);
+  assert.equal(store.notificationPage('101','OTHER','all').rows.length,0);
+});
+
+test('Changes on multiple days share one delivery batch and retain ids',t=>{
+  const {store}=setup(t);store.startUser({id:'101'},'101');store.preferences('101','26-ИБ131','all');
+  for(const date of ['2026-10-13','2026-10-14']){const l=lesson(date);store.putChange({kind:'added',date,groups:l.groups,after:l,detectedAt:now.toISOString()});}
+  queueChanges(store,now);const rows=store.db.prepare('SELECT body FROM outbox').all();assert.equal(rows.length,1);
+  const body=JSON.parse(rows[0].body);assert.equal(body.changeIds.length,2);assert.match(body.text,/13 октября/);assert.match(body.text,/14 октября/);
+});
+test('Stale homework edits cannot overwrite another device',async t=>{
+  const {store,schedule}=setup(t);
+  const server=createApp({config:{token,background:true},store,schedule,now:()=>now});
+  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const call=(body)=>fetch('http://127.0.0.1:'+server.address().port+'/api/homework',{method:'PUT',headers:{Authorization:'tma '+signed(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const base={...record(),expectedRevision:null};
+  const created=await call(base);assert.equal(created.status,200);const a=(await created.json()).record;
+  const edited=await call({...a,expectedRevision:a.editRevision,content:'новый текст'});assert.equal(edited.status,200);
+  const stale=await call({...a,expectedRevision:a.editRevision,content:'старый текст'});assert.equal(stale.status,409);
+  assert.equal(store.record('101',a.group,a.lessonKey).content,'новый текст');
+});
+
+test('Notification API requires Telegram auth, marks only group events and keeps read state private',async t=>{
+  const {store,schedule}=setup(t);const l=lesson('2026-10-12');
+  store.putChange({kind:'added',date:l.date,groups:l.groups,after:l,detectedAt:now.toISOString()});
+  store.putChange({kind:'added',date:l.date,groups:['OTHER'],after:{...l,groups:['OTHER']},detectedAt:now.toISOString()});
+  const server=createApp({config:{token,background:true},store,schedule,now:()=>now});
+  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const call=(id,options={})=>fetch('http://127.0.0.1:'+server.address().port+'/api/notifications?group=26-ИБ131',{...options,headers:{...(id?{Authorization:'tma '+signed(id)}:{}),'Content-Type':'application/json'}});
+  assert.equal((await call(null)).status,401);
+  const a=await (await call(101)).json();assert.equal(a.rows.length,1);const id=a.rows[0].id;
+  const marked=await (await call(101,{method:'PUT',body:JSON.stringify({ids:[id,id+1]})})).json();assert.deepEqual(marked.ids,[id]);
+  assert.equal((await (await call(101)).json()).rows[0].read,true);
+  assert.equal((await (await call(102)).json()).rows[0].read,false);
+});
+test('Cleanup retries failed deletions and never tries messages outside the Telegram window',async t=>{
+  const {store}=setup(t);const {cleanTelegramChat}=await import('../server/clean-chat.mjs');
+  store.rememberMessage('101','101',1,'command',+now-60000);
+  store.rememberMessage('101','101',2,'command',+now-48*3600000);
+  store.rememberMessage('101','102',3,'command',+now-60000);
+  const calls=[];let fail=true;const tg={call:async(method,body)=>{calls.push(body.message_id);if(fail)throw Object.assign(Error('rate limit'),{code:429,retryAfter:60});}};
+  await cleanTelegramChat(store,tg,now);await cleanTelegramChat(store,tg,new Date(+now+30000));assert.deepEqual(calls,[1]);
+  fail=false;await cleanTelegramChat(store,tg,new Date(+now+61000));assert.deepEqual(calls,[1,1]);
 });

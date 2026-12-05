@@ -11,7 +11,7 @@ export function LiveLesson({ lessons, now, date, today }: { lessons: Lesson[]; n
   const remaining = Math.max(0, minute(ongoing ? current.end : current.start) - minute(now));
   const elapsed = Math.max(0, Math.min(100, 100 * (minute(now) - minute(current.start)) / Math.max(1, minute(current.end) - minute(current.start))));
   const next = sorted[index + 1];
-  return <div className="live-lesson"><div className="live-countdown"><Timer size={17} /><strong>{ongoing ? 'До конца' : 'До начала'} {duration(remaining)}</strong>{ongoing && <span>{Math.round(elapsed)}%</span>}</div>
+  return <div className="live-lesson"><div className="live-countdown"><Timer size={17} /><strong>{ongoing ? 'До конца' : index>0 ? (minute(current.start)-minute(sorted[index-1].end)>=45?'Окно · до пары':'Перемена · до пары') : 'До начала'} {duration(remaining)}</strong>{ongoing && <span>{Math.round(elapsed)}%</span>}</div>
     {ongoing && <div className="lesson-progress" role="progressbar" aria-label="Прошло времени текущей пары" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(elapsed)}><i style={{ width: `${elapsed}%` }} /></div>}
     {ongoing && (next ? <div className="live-next"><ArrowRight size={15} /><span>Дальше в {next.start}: <strong>{next.subject}</strong><small><MapPin size={12} />{next.room ? `Ауд. ${next.room}` : 'Аудитория пока не указана'}</small></span></div> : <p className="live-last">Последняя пара на сегодня — скоро можно выдохнуть.</p>)}
   </div>;
