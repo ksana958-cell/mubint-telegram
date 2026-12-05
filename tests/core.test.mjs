@@ -123,6 +123,7 @@ test('SQLite survives process reopen and isolates users with the same group and 
 });
 test('HTTP rejects fake headers and cross-origin writes; never exposes another user homework', async t => {
   const { store, schedule } = setup(t);
+  store.putDay(day('2026-10-12', [lesson('2026-10-12')]));
   store.putDay(day('2026-10-15', [lesson('2026-10-15')]));
   const server = createApp({ config: { token, appUrl: 'https://campus.example', background: true }, store, schedule, now: () => now });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -224,7 +225,7 @@ test('Digest never invents a free day on source failure; no stale evening summar
 });
 
 test('HTTP photos are private; photo-only homework, checklist, delete and settings work end to end', async t => {
-  const { store, schedule } = setup(t); store.putDay(day('2026-10-15',[lesson('2026-10-15')]));
+  const { store, schedule } = setup(t); store.putDay(day('2026-10-12',[lesson('2026-10-12')])); store.putDay(day('2026-10-15',[lesson('2026-10-15')]));
   const server = createApp({config:{token,appUrl:'https://campus.example',background:true},store,schedule,now:()=>now});
   server.listen(0,'127.0.0.1'); await once(server,'listening'); t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -298,4 +299,47 @@ test('Admin endpoints and profile require the single configured signed Telegram 
   assert.equal((await call('/api/profile', 102)).body.isAdmin, false);
   const forged = await fetch(base + '/api/admin/check', { method: 'POST', headers: { 'X-Telegram-User-ID': '101' } });
   assert.equal(forged.status, 401);
+});
+
+test('Typed homework skips lectures, cancelled practice and other groups; keys differ', t => {
+  const {store,schedule}=setup(t);
+  const practice=date=>lesson(date,{subject:'История России',type:'Практические занятия',kind:'practice'});
+  const lecture=date=>lesson(date,{subject:'История России'});
+  store.putDay(day('2026-10-12',[lecture('2026-10-12'),practice('2026-10-12')]));
+  store.putDay(day('2026-10-13',[lecture('2026-10-13')]));
+  store.putDay(day('2026-10-14',[{...practice('2026-10-14'),cancelled:true}]));
+  store.putDay(day('2026-10-15',[{...practice('2026-10-15'),groups:['OTHER']}]));
+  store.putDay(day('2026-10-16',[practice('2026-10-16')]));
+  assert.equal(schedule.upcoming('26-ИБ131','История России','2026-10-12','Практика').lessons[0].date,'2026-10-16');
+  assert.equal(schedule.upcoming('26-ИБ131','История России','2026-10-12','Лекции').lessons[0].date,'2026-10-13');
+  assert.equal(schedule.sourceType('26-ИБ131','История России','2026-10-12'),'');
+  const legacy=record({subject:'История России',autoTarget:true,lessonDate:'2026-10-13',dueDate:'2026-10-13'});
+  assert.deepEqual(schedule.syncRecord('101',legacy),legacy);
+});
+test('HEIC rejects malformed container before decoding', async () => {
+  const {isHeicContainer}=await import('../server/heic.mjs');
+  assert.equal(isHeicContainer(Buffer.from('not a photo')),false);
+  const header=Buffer.from('000000146674797068656963000000006d696631','hex');
+  assert.equal(isHeicContainer(header),true);
+  header.writeUInt32BE(5000,0);
+  assert.equal(isHeicContainer(header),false);
+});
+test('Typed homework HTTP separates same-day lecture and practice, keeps ambiguous legacy record', async t=>{
+  const {store,schedule}=setup(t);
+  const l=(date,type)=>lesson(date,{subject:'История России',type});
+  store.putDay(day('2026-10-12',[l('2026-10-12','Лекции'),l('2026-10-12','Практические занятия')]));
+  store.putDay(day('2026-10-13',[l('2026-10-13','Лекции')]));
+  store.putDay(day('2026-10-14',[l('2026-10-14','Практические занятия')]));
+  const server=createApp({config:{token,background:true},store,schedule,now:()=>now});
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const call=async(method,body)=>{const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/homework'+(method==='GET'?'?group=26-ИБ131':''),{method,headers:{Authorization:'tma '+signed(),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});assert.equal(r.status,200);return r.json();};
+  const base={group:'26-ИБ131',subject:'История России',sourceDate:'2026-10-12',content:'ДЗ',autoTarget:true,done:false,remind:true};
+  const old=await call('PUT',base);
+  const a=await call('PUT',{...base,lessonType:'Лекции'}),b=await call('PUT',{...base,lessonType:'Практика'});
+  assert.equal(a.record.dueDate,'2026-10-13');assert.equal(b.record.dueDate,'2026-10-14');
+  assert.notEqual(a.record.lessonKey,b.record.lessonKey);assert.equal((await call('GET')).records.length,3);
+  await call('DELETE',{...base,lessonKey:a.record.lessonKey,lessonType:'Лекции'});
+  assert.equal((await call('GET')).records.length,2);
+  assert.equal(store.record('101',base.group,old.record.lessonKey).content,'ДЗ');
 });

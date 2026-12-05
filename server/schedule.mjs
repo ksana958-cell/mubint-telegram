@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { parseSchedule, sourceUrl, addDays, normalizeGroup } from './shared/schedule.mjs';
 import { diffLessons } from './shared/schedule-diff.mjs';
-import { nextSubjectLessons } from './shared/student.mjs';
+import { nextSubjectLessons, lessonTypeKey, homeworkKey } from './shared/student.mjs';
 export class ScheduleService {
   constructor(store, { fetcher = fetch, now = () => new Date(), seed = true } = {}) {
     this.store = store; this.fetcher = fetcher; this.now = now; this.pending = new Map(); this.failures = new Map(); this.active = 0; this.waiters = [];
@@ -49,16 +49,28 @@ export class ScheduleService {
     return stored ? { ...stored, status: stored.status === 'snapshot' ? 'snapshot' : 'cached', message: 'Сайт вуза временно не ответил. Показана сохранённая копия — проверь изменения в источнике.' }
       : { date, lessons: [], fetchedAt: null, status: 'unavailable', source: sourceUrl(date), message: 'Не удалось получить расписание с сайта вуза. Попробуй обновить или открой источник.' };
   }
-  upcoming(group, subject, sourceDate) {
+  sourceType(group, subject, sourceDate) {
+    const source = this.store.day(sourceDate);
+    const matches = (source?.lessons || []).filter(l => homeworkKey({date:l.date, subject:l.subject}) === homeworkKey({date:sourceDate, subject}) && l.groups.some(g => normalizeGroup(g) === normalizeGroup(group)));
+    const types = new Map(matches.filter(l => lessonTypeKey(l.type)).map(l => [lessonTypeKey(l.type), l.type]));
+    return types.size === 1 ? [...types.values()][0] : '';
+  }
+  upcoming(group, subject, sourceDate, lessonType) {
     const days = this.store.days(sourceDate, addDays(sourceDate, 42));
-    return { lessons: nextSubjectLessons(days.flatMap(d => d.lessons), group, subject, sourceDate).slice(0, 8), dates: days.map(d => d.date) };
+    return { lessons: lessonType ? nextSubjectLessons(days.flatMap(d => d.lessons), group, subject, sourceDate, lessonType).slice(0, 8) : [], dates: days.map(d => d.date) };
   }
   syncRecord(userId, record) {
-    if (!record.autoTarget || record.done) return record;
-    const { lessons, dates } = this.upcoming(record.group, record.subject, record.sourceDate);
-    const target = lessons[0]?.date || (dates.includes(record.lessonDate) ? '' : record.lessonDate);
-    if (target === record.lessonDate) return record;
-    const changed = { ...record, lessonDate: target, dueDate: target, version: randomUUID(), remindedAt: null, updatedAt: this.now().toISOString() };
+    const lessonType = record.lessonType || this.sourceType(record.group, record.subject, record.sourceDate);
+    // Keep legacy identity, attachments and manual deadlines. Ambiguous legacy records are never retargeted.
+    if (!lessonType) return record;
+    let target = record.lessonDate;
+    if (record.autoTarget && !record.done) {
+      const { lessons, dates } = this.upcoming(record.group, record.subject, record.sourceDate, lessonType);
+      target = lessons[0]?.date || (dates.includes(record.lessonDate) ? '' : record.lessonDate);
+    }
+    if (target === record.lessonDate && lessonType === record.lessonType) return record;
+    const changed = { ...record, lessonType, lessonDate: target, dueDate: target,
+      ...(target !== record.lessonDate ? {version: randomUUID(), remindedAt: null, updatedAt: this.now().toISOString()} : {}) };
     this.store.putRecord(userId, changed);
     return changed;
   }

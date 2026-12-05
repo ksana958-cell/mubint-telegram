@@ -9,6 +9,7 @@ RUN npm run build && npm run verify:build
 
 # Runtime needs only the generated static site and Node.js server.
 FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends imagemagick && convert -list format | grep -E 'HEIC.*r' && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000 DATABASE_PATH=/app/data/campus.sqlite TZ=Europe/Moscow
 COPY --from=builder /app/package.json ./package.json

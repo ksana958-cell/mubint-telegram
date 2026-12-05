@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { normalizeGroup } from "@/lib/schedule";
 import type { Homework } from "@/lib/student";
 
-export type HomeworkDraft = Pick<Homework, "subject" | "sourceDate" | "lessonDate" | "dueDate" | "content" | "done" | "autoTarget" | "remind" | "photos" | "checklist">;
-type Identity = Pick<Homework, "subject" | "sourceDate">;
+export type HomeworkDraft = Pick<Homework, "subject" | "sourceDate" | "lessonDate" | "dueDate" | "content" | "done" | "autoTarget" | "remind" | "photos" | "checklist" | "lessonType"> & { lessonKey?: string };
+type Identity = Pick<Homework, "subject" | "sourceDate" | "lessonType"> & { lessonKey?: string };
 export type HomeworkStore = ReturnType<typeof useHomework>;
 
 export function useHomework(group: string | null) {
