@@ -9,7 +9,7 @@ import { Store } from '../server/store.mjs';
 import { validateInitData } from '../server/auth.mjs';
 import { ScheduleService } from '../server/schedule.mjs';
 import { createApp } from '../server/http.mjs';
-import { queueReminders, queueChanges, queueDigests, deliverOutbox, scheduleSlot, Jobs } from '../server/jobs.mjs';
+import { queueReminders, queueChanges, queueDigests, deliverOutbox, scheduleSlot, monitorInterval, Jobs } from '../server/jobs.mjs';
 import { Telegram } from '../server/telegram.mjs';
 import { parseSchedule, forGroup } from '../server/shared/schedule.mjs';
 import { matchesSport } from '../server/shared/student.mjs';
@@ -159,7 +159,7 @@ test('Recurring check persists its slot and does not rerun on restart', async t 
   await new Jobs(store, schedule, null, config, () => now).tick();
   await new Jobs(store, schedule, null, config, () => now).tick(); assert.equal(count, 1);
   await new Jobs(store, schedule, null, config, () => new Date('2026-10-12T17:00:00Z')).tick(); assert.equal(count, 2);
-  await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T16:59:00Z')).tick(); assert.equal(count, 2);
+  await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T16:59:00Z')).tick(); assert.equal(count, 3);
   await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T17:00:00Z')).tick(); assert.equal(count, 3);
 });
 
@@ -342,4 +342,31 @@ test('Typed homework HTTP separates same-day lecture and practice, keeps ambiguo
   await call('DELETE',{...base,lessonKey:a.record.lessonKey,lessonType:'Лекции'});
   assert.equal((await call('GET')).records.length,2);
   assert.equal(store.record('101',base.group,old.record.lessonKey).content,'ДЗ');
+});
+
+test('Adaptive monitoring intervals respect Moscow time',()=>{
+  assert.equal(monitorInterval(new Date('2026-10-12T03:00:00Z')),300000);
+  assert.equal(monitorInterval(new Date('2026-10-12T09:00:00Z')),600000);
+  assert.equal(monitorInterval(new Date('2026-10-12T16:00:00Z')),1800000);
+  assert.equal(monitorInterval(new Date('2026-10-12T21:00:00Z')),7200000);
+});
+test('Mass disappearance requires a second matching observation',async t=>{
+  let time=+now;
+  const {store,schedule}=setup(t,{now:()=>new Date(time),fetcher:async()=>new Response(fixture())});
+  store.putDay(day('2026-10-12',Array.from({length:6},(_,i)=>lesson('2026-10-12',{subject:'Предмет '+i}))));
+  assert.equal((await schedule.getDay('2026-10-12',true)).status,'cached');
+  assert.equal(store.day('2026-10-12').lessons.length,6);
+  time+=61000;
+  assert.equal((await schedule.getDay('2026-10-12',true)).status,'live');
+  assert.equal(store.day('2026-10-12').lessons.length,0);
+});
+test('Online SQLite backup can be reopened and preserves homework',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'campus-backup-')),file=join(dir,'campus.sqlite');
+  const store=new Store(file);
+  try{
+    store.putRecord('101',record());
+    await store.backup('2026-10-12');
+    const copy=new Store(join(dir,'backups','campus.sqlite.2026-10-12.sqlite'));
+    try{assert.equal(copy.record('101',record().group,record().lessonKey).content,record().content);}finally{copy.close();}
+  }finally{store.close();rmSync(dir,{recursive:true,force:true});}
 });

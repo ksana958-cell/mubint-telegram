@@ -5,7 +5,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev --no-audit --no-fund
 COPY . .
-RUN npm run build && npm run verify:build
+RUN npm run check && npm test && npm run build && npm run verify:build
 
 # Runtime needs only the generated static site and Node.js server.
 FROM node:24-bookworm-slim

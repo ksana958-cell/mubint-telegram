@@ -65,7 +65,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
     try {
       const url = new URL(request.url, 'http://localhost');
       const path = url.pathname, params = url.searchParams, method = request.method;
-      if (path === '/health' && method === 'GET') return json({ ok: true, appConfigured: !!config.appUrl, botConfigured: !!config.token, adminConfigured: !!config.adminId, frontendFeatures: await frontendStatus(webDir) });
+      if (path === '/health' && method === 'GET') return json({ ok: store.db.prepare('SELECT 1 AS ok').get().ok === 1, version:'2.1.0', appConfigured: !!config.appUrl, botConfigured: !!config.token, adminConfigured: !!config.adminId, frontendFeatures: await frontendStatus(webDir) });
       if (path.startsWith('/api/')) {
         const key = request.socket.remoteAddress || 'unknown', current = now().getTime();
         let bucket = limits.get(key);
@@ -97,7 +97,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
           if (path === '/api/admin/status' && method === 'GET') {
             const count = table => store.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
             return json({ users: count('users'), homework: count('homework'), groups: schedule.catalog.length,
-              lastCheck: store.state('monitor'), queued: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'").get().n });
+              lastCheck: store.state('monitor'), backup: store.state('backup'), failed: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='failed'").get().n, queued: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'").get().n });
           }
           if (path === '/api/admin/check' && method === 'POST') {
             if (schedule.checking) throw bad('Проверка уже выполняется.', 409);

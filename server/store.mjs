@@ -1,10 +1,12 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, backup } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join, basename } from 'node:path';
+import { mkdir, rename, readdir, rm } from 'node:fs/promises';
 export const defaultSettings = { appearance: 'system', changeAlerts: true, morningEnabled: false, morningTime: '07:30', schoolDaysOnly: true };
 export class Store {
   constructor(path) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.path = path;
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', chat_id TEXT, group_code TEXT NOT NULL DEFAULT '', sport TEXT NOT NULL DEFAULT 'all', notifications INTEGER NOT NULL DEFAULT 1);
@@ -77,5 +79,22 @@ export class Store {
   putChange(change) { this.db.prepare('INSERT INTO changes(date,detected_at,body) VALUES(?,?,?)').run(change.date, change.detectedAt, JSON.stringify(change)); }
   changes(after) { return this.db.prepare('SELECT body FROM changes WHERE date>=? ORDER BY detected_at DESC,id DESC LIMIT 3000').all(after).map(r => JSON.parse(r.body)); }
   enqueue(id, userId, body) { this.db.prepare('INSERT OR IGNORE INTO outbox(id,user_id,body) VALUES(?,?,?)').run(id, userId, JSON.stringify(body)); }
+  async backup(date) {
+    if (this.path === ':memory:') return;
+    if (!/^20\d{2}-\d{2}-\d{2}$/.test(date)) throw new Error('Invalid backup date');
+    const dir=join(dirname(this.path),'backups'), name=basename(this.path)+'.'+date+'.sqlite';
+    await mkdir(dir,{recursive:true,mode:0o700});
+    const temp=join(dir,name+'.tmp'), target=join(dir,name);
+    await rm(temp,{force:true});
+    try {
+      await backup(this.db,temp);
+      const copy=new DatabaseSync(temp,{readOnly:true});
+      try { if (copy.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw new Error('Backup integrity check failed'); } finally {copy.close();}
+      await rename(temp,target);
+      this.setState('backup',{date,status:'ok',checkedAt:new Date().toISOString()});
+      const names=(await readdir(dir)).filter(n=>n.startsWith(basename(this.path)+'.') && /\.20\d{2}-\d{2}-\d{2}\.sqlite$/.test(n)).sort().reverse();
+      for(const old of names.slice(7)) await rm(join(dir,old),{force:true});
+    } catch(e) { this.setState('backup',{date,status:'error',checkedAt:new Date().toISOString()}); throw e; } finally {await rm(temp,{force:true});}
+  }
   close() { this.db.close(); }
 }

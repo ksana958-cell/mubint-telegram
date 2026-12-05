@@ -18,7 +18,7 @@ async function startTelegram() {
   if (!telegram || telegram.stopped) return;
   try {
     await telegram.setup(); jobs.telegram = telegram;
-    console.log(`Бот @${config.username} подключён. Фоновые задачи: 07:30 Europe/Moscow.`);
+    console.log(`Бот @${config.username} подключён. Адаптивный мониторинг · Europe/Moscow.`);
     void telegram.run();
   } catch (error) {
     // Only deliberate configuration messages are safe to show. Fetch errors can contain secrets.

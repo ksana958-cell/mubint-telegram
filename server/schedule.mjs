@@ -29,6 +29,16 @@ export class ScheduleService {
         if (html.length > 6000000) throw new Error('Слишком большой ответ источника');
         const lessons = parseSchedule(html, date), fetchedAt = this.now().toISOString();
         const old = this.store.day(date);
+        // Confirm suspicious large removals twice before replacing known data.
+        if (old?.lessons.length >= 5 && lessons.length < old.lessons.length * 0.5) {
+          const signature = JSON.stringify(lessons.map(l => [l.start,l.subject,l.type,l.groups,l.cancelled]));
+          const candidate = this.store.state('suspect:'+date);
+          if (candidate?.signature !== signature || this.now().getTime() - candidate.at < 60000) {
+            if (candidate?.signature !== signature) this.store.setState('suspect:'+date,{signature,at:this.now().getTime()});
+            throw new Error('Подозрительное массовое исчезновение занятий');
+          }
+        }
+        this.store.setState('suspect:'+date,null);
         const changes = old ? diffLessons(old.lessons, lessons).map(c => ({ ...c, detectedAt: fetchedAt })) : [];
         const day = { date, lessons, fetchedAt, status: 'live', source: sourceUrl(date) };
         this.store.db.exec('BEGIN');
@@ -75,13 +85,13 @@ export class ScheduleService {
     return changed;
   }
   syncAll() { for (const { userId, record } of this.store.allHomework()) this.syncRecord(userId, record); }
-  async check(startDate) {
+  async check(startDate, count = 14) {
     if (this.checking) return this.checking;
     this.checking = (async () => {
       const startedAt = this.now().toISOString();
-      const run = { id: randomUUID(), startedAt, checkedAt: startedAt, startDate, endDate: addDays(startDate, 13), status: 'running', checkedDays: 0, failedDates: [], baselineDays: 0, totalChanges: 0, changes: [] };
+      const run = { id: randomUUID(), startedAt, checkedAt: startedAt, startDate, endDate: addDays(startDate, count - 1), status: 'running', checkedDays: 0, failedDates: [], baselineDays: 0, totalChanges: 0, changes: [] };
       this.store.setState('monitor', run);
-      const dates = Array.from({ length: 14 }, (_, i) => addDays(startDate, i));
+      const dates = Array.from({ length: count }, (_, i) => addDays(startDate, i));
       const initial = new Map(dates.map(date => [date, this.store.day(date)]));
       const results = await Promise.all(dates.map(date => this.getDay(date, true)));
       for (const day of results) {
@@ -100,7 +110,7 @@ export class ScheduleService {
     const match = c => c.groups.some(g => normalizeGroup(g) === normalizeGroup(group));
     const latest = this.store.state('monitor');
     const changes = latest?.changes.filter(match) || [];
-    return { schedule: config.background ? { enabled: true, automationId: 'bothost', firstRun: `${config.anchor}T20:00:00+03:00`, time: '20:00', cadence: 'daily', timezone: 'Europe/Moscow' } : null,
+    return { schedule: config.background ? { enabled: true, automationId: 'bothost', firstRun: `${config.anchor}T20:00:00+03:00`, time: '20:00', cadence: 'adaptive', timezone: 'Europe/Moscow' } : null,
       latest: latest ? { ...latest, changes, totalChanges: changes.length } : null,
       recentChanges: this.store.changes(addDays(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(this.now()), -7)).filter(match).slice(0, 100) };
   }
