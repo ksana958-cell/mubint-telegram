@@ -494,3 +494,18 @@ test('Independent task keys allow several assignments on the same pair and stand
  const a=await call({...base,lessonKey:key(1)}),b=await call({...base,lessonKey:key(2),title:'Реферат'}),c=await call({...base,lessonKey:key(3),subject:'Личное дело',standalone:true,lessonDate:''});
  assert.notEqual(a.lessonKey,b.lessonKey);assert.equal(c.dueDate,'');assert.equal(store.records('101',base.group).length,3);assert.equal(a.reminderDays,7);
 });
+
+test('Study records and documents are authenticated, isolated, versioned and survive legacy schema',async t=>{
+ const {store,schedule}=setup(t);const server=createApp({config:{token,background:true},store,schedule,now:()=>now});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+ const root='http://127.0.0.1:'+server.address().port+'/api/study',group='26-ИБ131',headers=id=>({Authorization:'tma '+signed(id),'Content-Type':'application/json'});
+ const task={group,id:'00000000-0000-4000-8000-000000000001',kind:'plan',title:'Подготовка',date:'2026-10-12',start:'15:00',end:'16:00',expectedRevision:null};
+ const saved=await fetch(root,{method:'PUT',headers:headers(101),body:JSON.stringify(task)});assert.equal(saved.status,200);const item=(await saved.json()).item;
+ assert.equal((await fetch(root,{method:'PUT',headers:headers(101),body:JSON.stringify(task)})).status,409);
+ const file=await fetch(root+'/files?'+new URLSearchParams({group,subject:'Экономика',name:'test.pdf'}),{method:'POST',headers:{Authorization:'tma '+signed(101)},body:Buffer.from('%PDF-1.4 test')});assert.equal(file.status,201);const doc=(await file.json()).item;
+ assert.equal((await fetch(root+'/files/'+doc.fileId,{headers:headers(102)})).status,404);
+ assert.equal(await (await fetch(root+'/files/'+doc.fileId,{headers:headers(101)})).text(),'%PDF-1.4 test');
+ const list=async id=>(await (await fetch(root+'?group='+encodeURIComponent(group),{headers:headers(id)})).json()).items;
+ assert.equal((await list(101)).length,2);assert.equal((await list(102)).length,0);
+ assert.equal((await fetch(root,{method:'DELETE',headers:headers(101),body:JSON.stringify({...item,group,expectedRevision:item.revision})})).status,200);
+ assert.equal((await list(101)).length,1);
+});

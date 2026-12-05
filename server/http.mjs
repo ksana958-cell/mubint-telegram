@@ -4,6 +4,7 @@ import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { appVersion } from './version.mjs';
+import { studyApi } from './study.mjs';
 import { convertHeic, isHeicContainer } from './heic.mjs';
 import { validateInitData } from './auth.mjs';
 import { normalizeGroup, validDate, forGroup, addDays, moscowToday } from './shared/schedule.mjs';
@@ -103,7 +104,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         }
         if (path === '/api/monitor/status' && method === 'GET') return json(schedule.monitor(groupValue(params.get('group')), config));
         const photoPath = path.match(/^\/api\/photos\/([a-f0-9-]{36})$/);
-        if (!['/api/profile', '/api/settings', '/api/subjects', '/api/photos', '/api/homework', '/api/homework/next', '/api/admin/status', '/api/admin/check', '/api/notifications'].includes(path) && !photoPath) throw bad('Страница не найдена.', 404);
+        if (!['/api/profile', '/api/settings', '/api/subjects', '/api/photos', '/api/homework', '/api/homework/next', '/api/admin/status', '/api/admin/check', '/api/notifications'].includes(path) && !photoPath && !/^\/api\/study(?:\/files(?:\/[a-f0-9-]{36})?)?$/.test(path)) throw bad('Страница не найдена.', 404);
         const header = request.headers.authorization || '';
         const user = validateInitData(header.startsWith('tma ') ? header.slice(4) : '', config.token, now().getTime());
         if (!user) throw bad('Открой приложение кнопкой в Telegram-боте. Если оно уже открыто, закрой и запусти снова.', 401);
@@ -123,6 +124,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         }
         let profile = store.touchUser(user);
         if (user.allowsWrite && !profile.chat_id) { store.db.prepare('UPDATE users SET chat_id=? WHERE id=?').run(user.id, user.id); profile = store.user(user.id); }
+        if(path.startsWith('/api/study')) return await studyApi({path,params,method,request,response,json,user,store,profile,now,readJson,bad,groupValue,dateValue});
         if (path === '/api/notifications') {
           const group=groupValue(params.get('group') || profile.group_code);
           const sport=profile.group_code===group ? profile.sport : 'all';
