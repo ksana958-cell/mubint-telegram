@@ -136,12 +136,12 @@ export class Jobs {
     try {
       const now = this.now(), { date } = moscowClock(now), slot = scheduleSlot(now, this.config.anchor);
       const check = this.store.state('schedule-job', {}), first = !this.store.state('warmup-done');
-      if (first || check.rule !== scheduleRule || now.getTime() >= (check.retryAt || 0)) {
+      if (first || check.rule !== scheduleRule || (slot && check.slot !== slot) || now.getTime() >= (check.retryAt || 0)) {
         this.store.setState('schedule-job', { rule: scheduleRule, slot, partial: true, retryAt: now.getTime() + 900000 });
-        const full = first || check.slot !== slot || check.rule !== scheduleRule;
+        const full = first || check.slot !== slot || check.rule !== scheduleRule || !!check.fullRetry;
         const result = await this.schedule.check(date, full ? 14 : 2);
         this.store.setState('warmup-done', true);
-        this.store.setState('schedule-job', { rule: scheduleRule, slot, partial: result.status !== 'completed', retryAt: this.now().getTime() + (result.status !== 'completed' ? Math.max(900000, monitorInterval(now)) : monitorInterval(now)) });
+        this.store.setState('schedule-job', { rule: scheduleRule, slot, partial: result.status !== 'completed', fullRetry: full && result.status !== 'completed', retryAt: this.now().getTime() + (result.status !== 'completed' ? Math.max(900000, monitorInterval(now)) : monitorInterval(now)) });
       }
       queueReminders(this.store, this.schedule, this.now());
       await queueDigests(this.store, this.schedule, this.now());

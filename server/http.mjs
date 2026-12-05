@@ -53,7 +53,7 @@ async function frontendStatus(webDir) {
     const entry = html.match(/src="\/assets\/([a-zA-Z0-9_.-]+\.js)"/);
     if (!entry) return 'not_built';
     const js = await readFile(resolve(webDir, 'assets', entry[1]), 'utf8');
-    return js.includes('campus-2026-10-13-reviewed-admin') ? 'ready' : 'old_build';
+    return js.includes('campus-2.1.0-stability') ? 'ready' : 'old_build';
   } catch { return 'not_built'; }
 }
 export function createApp({ config, store, schedule, webDir = fileURLToPath(new URL('../web', import.meta.url)), now = () => new Date() }) {
@@ -97,7 +97,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
           if (path === '/api/admin/status' && method === 'GET') {
             const count = table => store.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
             return json({ users: count('users'), homework: count('homework'), groups: schedule.catalog.length,
-              lastCheck: store.state('monitor'), backup: store.state('backup'), failed: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='failed'").get().n, queued: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'").get().n });
+              lastCheck: store.state('monitor'), backup: store.state('backup'), failed: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='pending' AND attempts>0").get().n, queued: store.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'").get().n });
           }
           if (path === '/api/admin/check' && method === 'POST') {
             if (schedule.checking) throw bad('Проверка уже выполняется.', 409);
@@ -177,7 +177,8 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         if (!data.content.trim() && !photos.length && !items.length) throw bad('Добавь текст, фотографию или пункт списка.');
         if (!previous && store.db.prepare('SELECT count(*) AS n FROM homework WHERE user_id=?').get(user.id).n >= 1000) throw bad('Лимит: 1000 личных заданий. Удали ненужные записи.');
         let target;
-        if (data.autoTarget) target = lessonType ? schedule.upcoming(group, subject, sourceDate, lessonType).lessons[0]?.date || '' : previous?.lessonDate || '';
+        if (data.autoTarget && data.done && previous) target = previous.lessonDate;
+        else if (data.autoTarget) target = lessonType ? schedule.upcoming(group, subject, sourceDate, lessonType).lessons[0]?.date || '' : previous?.lessonDate || '';
         else { target = dateValue(data.lessonDate); if (target <= sourceDate && previous?.lessonDate !== target) throw bad('Выбери дату следующего занятия.'); }
         const content = data.content.trim();
         const taskText = list => JSON.stringify((list || []).map(({ id, text }) => [id, text]));

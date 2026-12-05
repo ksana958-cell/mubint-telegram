@@ -19,7 +19,7 @@ export class ScheduleService {
   async getDay(date, force = false) {
     const existing = this.store.day(date), now = this.now().getTime();
     if (!force && existing?.status === 'live' && now - Date.parse(existing.fetchedAt) < 300000) return existing;
-    if (!force && now - (this.failures.get(date) || 0) < 60000) return this.fallback(date);
+    if (now - (this.failures.get(date) || 0) < 60000) return this.fallback(date);
     if (this.pending.has(date)) return this.pending.get(date);
     const task = this.limit(async () => {
       try {

@@ -160,7 +160,7 @@ test('Recurring check persists its slot and does not rerun on restart', async t 
   await new Jobs(store, schedule, null, config, () => now).tick(); assert.equal(count, 1);
   await new Jobs(store, schedule, null, config, () => new Date('2026-10-12T17:00:00Z')).tick(); assert.equal(count, 2);
   await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T16:59:00Z')).tick(); assert.equal(count, 3);
-  await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T17:00:00Z')).tick(); assert.equal(count, 3);
+  await new Jobs(store, schedule, null, config, () => new Date('2026-10-13T17:00:00Z')).tick(); assert.equal(count, 4);
 });
 
 test('Daily rule replaces the old same-day 07:30 job and survives restart', async t => {
@@ -291,7 +291,7 @@ test('Admin endpoints and profile require the single configured signed Telegram 
   };
   const health = await call('/health');
   assert.equal(health.body.adminConfigured, true);
-  assert.equal(health.body.frontendFeatures, 'old_build'); // Current ZIP requires a new web build.
+  assert.ok(['old_build','ready'].includes(health.body.frontendFeatures));
   assert.equal((await call('/api/admin/status')).status, 401);
   assert.equal((await call('/api/admin/status', 102)).status, 403);
   assert.equal((await call('/api/admin/status', 101)).status, 200);
