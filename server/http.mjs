@@ -43,11 +43,13 @@ async function readPhoto(request) {
 }
 function settingsValue(data) {
   const result = {};
-  for (const key of ['changeAlerts', 'morningEnabled', 'schoolDaysOnly', 'animations']) if (key in data) { if (typeof data[key] !== 'boolean') throw bad('Проверь настройки уведомлений.'); result[key] = data[key]; }
+  for (const key of ['changeAlerts', 'morningEnabled', 'schoolDaysOnly', 'animations', 'weeklyDigest','overdueAlerts','quietEnabled']) if (key in data) { if (typeof data[key] !== 'boolean') throw bad('Проверь настройки уведомлений.'); result[key] = data[key]; }
   if ('appearance' in data) { if (!['system', 'light', 'dark'].includes(data.appearance)) throw bad('Выбери тему оформления.'); result.appearance = data.appearance; }
   if ('morningTime' in data) { if (typeof data.morningTime !== 'string' || !/^(0[5-9]|1[01]):[0-5]\d$/.test(data.morningTime)) throw bad('Выбери время сводки с 05:00 до 11:59 МСК.'); result.morningTime = data.morningTime; }
   if ('cleanChat' in data) { if (!['classic','smart','minimal'].includes(data.cleanChat)) throw bad('Выбери режим чата.'); result.cleanChat=data.cleanChat; }
   if ('seasonMode' in data) { if (!['auto','winter','spring','summer','autumn','classic'].includes(data.seasonMode)) throw bad('Выбери сезон.'); result.seasonMode=data.seasonMode; }
+  for(const [key,allowed] of [['lessonLead',[-1,5,10,15,30]],['examLead',[-1,1,3,7,14]]])if(key in data){if(!allowed.includes(data[key]))throw bad('Проверь время напоминания.');result[key]=data[key];}
+  for(const key of ['quietStart','quietEnd'])if(key in data){if(typeof data[key]!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(data[key]))throw bad('Проверь тихие часы.');result[key]=data[key];}
   return result;
 }
 // For /health: check the exact JS selected by web/index.html, not stale assets beside it.
@@ -199,7 +201,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         if(independentKey && !explicitRecord && (method!=='PUT'||data.expectedRevision!==null)) throw bad('Задание не найдено или уже удалено.',409);
         if (explicitRecord && homeworkKey({date: explicitRecord.sourceDate, subject: explicitRecord.subject}) !== legacyKey) throw bad('Задание не соответствует паре.');
         // Old clients use the old identity. New clients use the discipline + exact lesson type.
-        const lessonType = requestedType || explicitRecord?.lessonType || (!requestedType ? store.record(user.id, group, legacyKey)?.lessonType : '') || schedule.sourceType(group, subject, sourceDate);
+        const lessonType = (data.standalone || explicitRecord?.standalone) ? '' : requestedType || explicitRecord?.lessonType || (!requestedType ? store.record(user.id, group, legacyKey)?.lessonType : '') || schedule.sourceType(group, subject, sourceDate);
         const typedKey = homeworkKey({date:sourceDate, subject, type:lessonType});
         const legacy = store.record(user.id, group, legacyKey);
         const legacyType = legacy?.lessonType || (legacy ? schedule.sourceType(group, subject, sourceDate) : '');

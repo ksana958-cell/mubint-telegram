@@ -509,3 +509,15 @@ test('Study records and documents are authenticated, isolated, versioned and sur
  assert.equal((await fetch(root,{method:'DELETE',headers:headers(101),body:JSON.stringify({...item,group,expectedRevision:item.revision})})).status,200);
  assert.equal((await list(101)).length,1);
 });
+
+test('Study notifications are opt-in, deduplicated and respect quiet hours',async t=>{
+ const {store}=setup(t);const {queueStudyNotifications,quietAt}=await import('../server/jobs.mjs');store.startUser({id:'101'},'101');store.preferences('101','26-ИБ131','all');
+ const l=lesson('2026-10-12');store.putDay(day(l.date,[l]));
+ const before=new Date('2026-10-12T05:20:00Z');
+ queueStudyNotifications(store,before);assert.equal(store.db.prepare('SELECT count(*) n FROM outbox').get().n,0);
+ store.updateSettings('101',{lessonLead:15,quietEnabled:true,quietStart:'23:00',quietEnd:'09:00'});
+ queueStudyNotifications(store,before);queueStudyNotifications(store,before);assert.equal(store.db.prepare('SELECT count(*) n FROM outbox').get().n,1);
+ let sent=0;const tg={call:async()=>{sent++;},keyboard:()=>undefined};await deliverOutbox(store,tg,before);assert.equal(sent,0);
+ assert.ok(quietAt(store.settings('101'),'23:30'));assert.ok(!quietAt(store.settings('101'),'10:00'));
+ store.updateSettings('101',{quietEnabled:false});await deliverOutbox(store,tg,new Date(+before+61000));assert.equal(sent,1);
+});

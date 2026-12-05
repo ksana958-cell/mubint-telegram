@@ -25,6 +25,7 @@ try{
    else if(path==='/api/homework')data={records:[],remindersAvailable:true};
    else if(path==='/api/notifications'){if(method==='PUT'){read=true;data={ids:[1]};}else data={rows:[{id:1,change,read}],next:null};}
    else if(path==='/api/settings'){if(method==='PUT')settings={...settings,...route.request().postDataJSON()};data={settings,remindersAvailable:true};}
+   else if(path==='/api/study')data={items:[],exams:[{...lesson,kind:'exam',type:'Зачёт',examKey:'fixture-exam'}],lessons:[lesson],knownDays:[today]};
    else if(path==='/api/subjects')data={lessons:[lesson]};
    await route.fulfill({json:data});
   });
@@ -40,6 +41,10 @@ try{
   await page.locator('.notification-item.read').waitFor();
   await nav.getByRole('button',{name:'Задания'}).click();
   await page.locator('.task-progress').waitFor();
+  await page.getByRole('button',{name:'Личное задание',exact:true}).click();await page.getByLabel('Название',{exact:true}).fill('Проверка черновика');
+  await page.getByRole('button',{name:'Отмена',exact:true}).click();await page.getByRole('button',{name:'Личное задание',exact:true}).click();assert.equal(await page.getByLabel('Название',{exact:true}).inputValue(),'Проверка черновика');
+  await page.getByRole('button',{name:'Отмена',exact:true}).click();await page.locator('.study-tabs').getByRole('button',{name:'Сессия'}).click();await page.getByRole('button',{name:'Подготовка',exact:true}).click();await page.getByRole('button',{name:'Добавить тему'}).click();await page.getByLabel('Тема 1').fill('Тестовая тема');await page.getByRole('button',{name:'Закрыть',exact:true}).click();
+  await page.locator('.study-tabs').getByRole('button',{name:'Материалы'}).click();await page.getByRole('button',{name:'+ Материал',exact:true}).click();await page.getByRole('button',{name:'Закрыть',exact:true}).click();
   await nav.getByRole('button',{name:'Профиль'}).click();
   await page.locator('.clean-mode-options').waitFor();
   await page.locator('select').filter({has:page.locator('option[value="classic"]')}).selectOption('classic');

@@ -4,7 +4,7 @@ import { matchesSport } from './shared/student.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { mkdir, rename, readdir, rm } from 'node:fs/promises';
-export const defaultSettings = { appearance: 'system', changeAlerts: true, morningEnabled: false, morningTime: '07:30', schoolDaysOnly: true, cleanChat: 'smart', seasonMode: 'auto', animations: true };
+export const defaultSettings = { appearance: 'system', changeAlerts: true, morningEnabled: false, morningTime: '07:30', schoolDaysOnly: true, cleanChat: 'smart', seasonMode: 'auto', animations: true, lessonLead: -1, examLead: -1, weeklyDigest:false, overdueAlerts:false, quietEnabled:false, quietStart:'23:00', quietEnd:'07:00' };
 export class Store {
   constructor(path) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });

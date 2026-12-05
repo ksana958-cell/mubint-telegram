@@ -3,6 +3,7 @@
 - Independent task IDs, multiple assignments per lesson, standalone tasks and optional deadlines, priorities, links, draft recovery, per-task reminder lead times and duplication.
 - Private material library, documents up to 15 MB each / 100 MB per user, notes, photos and links.
 - Exam preparation from cached official schedule, manual completion and topic checklist, personal calendar entries, weekly study-load analytics.
+- Opt-in class/exam reminders, weekly recap, overdue task notifications, quiet hours for noncritical messages. New reminders obey Clean Chat.
 - Additive SQLite tables; existing task keys, photos and settings retained. Browser drafts are local, not cloud-synced.
 
 # 2.2.1 — Clean Chat Hotfix

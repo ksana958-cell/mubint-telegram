@@ -13,6 +13,8 @@ export function shouldDelete(store,row,now) {
     const task=store.record(row.user_id,body.group,body.key);
     return !task || task.done || age>=36*HOUR;
   }
+  if(row.kind==='lesson')return age>=2*HOUR;
+  if(['exam','weekly','overdue'].includes(row.kind))return age>=36*HOUR;
   if(row.kind==='schedule')return mode==='minimal' && Array.isArray(body.changeIds) && body.changeIds.length>0 && body.changeIds.every(id=>store.isChangeRead(row.user_id,id));
   return false;
 }

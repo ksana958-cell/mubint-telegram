@@ -6,6 +6,7 @@ export interface UserSettings {
   appearance: Appearance; changeAlerts: boolean; morningEnabled: boolean;
   morningTime: string; schoolDaysOnly: boolean;
   cleanChat?: 'classic' | 'smart' | 'minimal'; seasonMode?: 'auto' | 'winter' | 'spring' | 'summer' | 'autumn' | 'classic'; animations?: boolean;
+  lessonLead?:number; examLead?:number; weeklyDigest?:boolean; overdueAlerts?:boolean; quietEnabled?:boolean; quietStart?:string; quietEnd?:string;
 }
 export interface ChecklistItem { id: string; text: string; done: boolean }
 export interface Homework {
