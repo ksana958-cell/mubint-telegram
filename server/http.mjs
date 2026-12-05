@@ -59,7 +59,7 @@ async function frontendStatus(webDir) {
     const entry = html.match(/src="\/assets\/([a-zA-Z0-9_.-]+\.js)"/);
     if (!entry) return 'not_built';
     const js = await readFile(resolve(webDir, 'assets', entry[1]), 'utf8');
-    return js.includes('campus-2.3.0-productivity') ? 'ready' : 'old_build';
+    return js.includes('campus-2.3.1-navigation') ? 'ready' : 'old_build';
   } catch { return 'not_built'; }
 }
 export function createApp({ config, store, schedule, webDir = fileURLToPath(new URL('../web', import.meta.url)), now = () => new Date() }) {
@@ -248,7 +248,7 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
       let bytes;
       try { bytes = await readFile(file); } catch { throw bad('Страница не найдена.', 404); }
       const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
-      response.writeHead(200, { 'Content-Type': mime[extname(file)] || 'application/octet-stream', 'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' });
+      response.writeHead(200, { 'Content-Type': mime[extname(file)] || 'application/octet-stream', 'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-store' });
       response.end(method === 'HEAD' ? undefined : bytes);
     } catch (error) {
       if (!response.headersSent) json({ error: error.status ? error.message : 'Не удалось выполнить запрос. Попробуй ещё раз.' }, error.status || 500);

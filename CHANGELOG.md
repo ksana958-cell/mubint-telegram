@@ -1,3 +1,10 @@
+# 2.3.1 — Navigation Refinement
+
+- Separate current-day dashboard and calendar planning workspace. Today is always the current Moscow date; calendar retains the selected date and locally saved day/week/month mode.
+- Month calendar stays open when selecting a day, with separate markers for lessons, tasks, session and personal events; daily agenda below/beside it.
+- Collapsible cancelled/removed lessons, corrected dark seasonal colors, no-store HTML responses.
+- Browser regression tests for distinct screens and calendar navigation.
+
 # 2.3.0 — Student Productivity
 
 - Independent task IDs, multiple assignments per lesson, standalone tasks and optional deadlines, priorities, links, draft recovery, multiple per-task reminder milestones, private library attachment links and duplication.

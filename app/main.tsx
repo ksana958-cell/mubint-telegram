@@ -9,7 +9,7 @@ import './enhancements.css';
 import './design.css';
 startSeasonTheme();
 // Visible in browser DevTools: document.documentElement.dataset.campusBuild
-document.documentElement.dataset.campusBuild = 'campus-2.3.0-productivity';
+document.documentElement.dataset.campusBuild = 'campus-2.3.1-navigation';
 const root = createRoot(document.getElementById('root')!);
 root.render(<div className="telegram-loading" role="status">Открываем кампус…</div>);
 void initializeTelegram().then(error => root.render(<>{error && <div className="telegram-status" role="status">{error}</div>}<CampusApp initialGroups={catalog.groups} /></>));
