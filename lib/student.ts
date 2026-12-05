@@ -14,7 +14,7 @@ export interface Homework {
   dueDate: string; content: string; done: boolean; updatedAt: string;
   sourceDate: string; editRevision?: string; autoTarget: boolean; remind: boolean; remindedAt?: string | null;
   photos?: string[]; checklist?: ChecklistItem[]; lessonType?: string;
-  title?: string; priority?: 'low'|'normal'|'high'; standalone?: boolean; reminderDays?: number; completedAt?: string|null; links?: string[];
+  title?: string; priority?: 'low'|'normal'|'high'; standalone?: boolean; reminderDays?: number; reminderOffsets?: number[]; sentReminderOffsets?: number[]; materialIds?: string[]; completedAt?: string|null; links?: string[];
 }
 const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
 export function lessonTypeKey(type?: string): string {

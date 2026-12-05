@@ -81,7 +81,7 @@ export class ScheduleService {
     }
     if (target === record.lessonDate && lessonType === record.lessonType) return record;
     const changed = { ...record, lessonType, lessonDate: target, dueDate: target,
-      ...(target !== record.lessonDate ? {version: randomUUID(), remindedAt: null, updatedAt: this.now().toISOString()} : {}) };
+      ...(target !== record.lessonDate ? {version: randomUUID(), remindedAt: null, sentReminderOffsets:[], updatedAt: this.now().toISOString()} : {}) };
     this.store.putRecord(userId, changed);
     return changed;
   }

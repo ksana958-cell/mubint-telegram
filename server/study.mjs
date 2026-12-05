@@ -45,6 +45,7 @@ export async function studyApi({path,params,method,request,response,json,user,st
  if(data.expectedRevision!==(old?.revision??null))throw bad('Запись изменена на другом устройстве. Обнови список.',409);
  if(method==='DELETE'){
   if(!old)throw bad('Запись не найдена.',404);
+  if(old.kind==='material'&&store.records(id,group).some(r=>(r.materialIds||[]).includes(old.id)))throw bad('Сначала убери материал из связанных заданий.',409);
   store.db.exec('BEGIN');try{store.db.prepare('DELETE FROM study_items WHERE user_id=? AND group_code=? AND id=?').run(id,group,data.id);if(old.fileId)store.db.prepare('DELETE FROM study_files WHERE user_id=? AND id=?').run(id,old.fileId);store.db.exec('COMMIT');}catch(e){store.db.exec('ROLLBACK');throw e;}
   for(const p of old.photos||[])store.deletePhoto(id,p);
   return json({deleted:true});

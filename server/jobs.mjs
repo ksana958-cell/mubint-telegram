@@ -32,9 +32,13 @@ export function queueReminders(store, schedule, now = new Date()) {
   if (!after730) return;
   for (const { userId, record: original } of store.allHomework()) {
     const record = schedule.syncRecord(userId, original), user = store.user(userId);
-    if (!user?.chat_id || !user.notifications || record.done || !record.remind || record.remindedAt || !(record.dueDate && record.dueDate>=date && record.dueDate<=addDays(date,record.reminderDays??3))) continue;
-    const id = hash([userId, record.group, record.lessonKey, record.version]);
-    store.enqueue(id, userId, { type: 'homework', group: record.group, key: record.lessonKey, version: record.version,
+    if (!user?.chat_id || !user.notifications || record.done || !record.remind || !record.dueDate || record.dueDate<date) continue;
+    const offsets=record.reminderOffsets??[record.reminderDays??3],sent=record.sentReminderOffsets??(record.remindedAt?offsets:[]);
+    const eligible=offsets.filter(n=>!sent.includes(n)&&record.dueDate<=addDays(date,n)).sort((a,b)=>a-b);
+    if(!eligible.length)continue;
+    const offset=eligible[0];
+    const id = hash([userId, record.group, record.lessonKey, record.version, ...(record.reminderOffsets?.length>1?[offset]:[])]);
+    store.enqueue(id, userId, { type: 'homework', group: record.group, key: record.lessonKey, version: record.version, offset, eligible,
       text: trimMessage(`📚 ДЗ к ${shortDate(record.dueDate)}\n${record.title ? record.title+'\n' : ''}${record.subject}${record.lessonType ? ' · '+record.lessonType : ''}\nГруппа ${record.group}\n\n${taskSummary(record)}`) });
   }
 }
@@ -161,11 +165,12 @@ export async function deliverOutbox(store, telegram, now = new Date()) {
   for (const item of pending) {
     const body = JSON.parse(item.body), user = store.user(item.user_id), settings = store.settings(item.user_id);
     const record = body.type === 'homework' ? store.record(item.user_id, body.group, body.key) : null;
-    const stale = body.type === 'homework' ? !record || record.version !== body.version || record.done || !record.remind || record.remindedAt || !record.dueDate || record.dueDate < clock.date
+    const stale = body.type === 'homework' ? !record || record.version !== body.version || record.done || !record.remind || (record.sentReminderOffsets??(record.remindedAt?(record.reminderOffsets??[record.reminderDays??3]):[])).includes(body.offset??record.reminderDays??3) || !record.dueDate || record.dueDate < clock.date
       : body.type === 'schedule' ? !settings.changeAlerts || body.date < clock.date || user?.group_code !== body.group || user?.sport !== body.sport
       : body.type === 'digest' ? !settings.morningEnabled || settings.morningTime !== body.morningTime || body.date !== clock.date || minute(clock.time) - minute(body.morningTime) > 120 || user?.group_code !== body.group || user?.sport !== body.sport
       : ['lesson','exam','weekly','overdue'].includes(body.type) ? studyStale(store,body,user,settings,clock) : true;
     if (stale || !user?.notifications || !user?.chat_id) { store.db.prepare("UPDATE outbox SET status='cancelled' WHERE id=?").run(item.id); continue; }
+    if(body.type==='homework'&&body.offset!==undefined&&record?.reminderOffsets?.some(n=>n<body.offset&&record.dueDate<=addDays(clock.date,n)&&!(record.sentReminderOffsets||[]).includes(n))){store.db.prepare("UPDATE outbox SET status='cancelled' WHERE id=?").run(item.id);continue;}
     if(body.type!=='schedule'&&quietAt(settings,clock.time)){store.db.prepare('UPDATE outbox SET next_attempt=? WHERE id=?').run(now.getTime()+60000,item.id);continue;}
     try {
       const sent = await telegram.call('sendMessage', { chat_id: user.chat_id, text: body.text,
@@ -175,7 +180,7 @@ export async function deliverOutbox(store, telegram, now = new Date()) {
       try {
         store.db.prepare("UPDATE outbox SET status='sent' WHERE id=?").run(item.id);
         store.rememberMessage(item.user_id,user.chat_id,sent?.message_id,body.type,now.getTime(),body);
-        if (current && current.version === body.version) store.putRecord(item.user_id, { ...current, remindedAt: now.toISOString() });
+        if (current && current.version === body.version) store.putRecord(item.user_id, { ...current, remindedAt: now.toISOString(), sentReminderOffsets:[...new Set([...(current.sentReminderOffsets??[]),...(body.eligible??[body.offset??current.reminderDays??3])])] });
         store.db.exec('COMMIT');
       } catch (e) { store.db.exec('ROLLBACK'); throw e; }
     } catch (error) {

@@ -521,3 +521,11 @@ test('Study notifications are opt-in, deduplicated and respect quiet hours',asyn
  assert.ok(quietAt(store.settings('101'),'23:30'));assert.ok(!quietAt(store.settings('101'),'10:00'));
  store.updateSettings('101',{quietEnabled:false});await deliverOutbox(store,tg,new Date(+before+61000));assert.equal(sent,1);
 });
+
+test('Several homework reminders are independent and catch-up sends only the nearest',async t=>{
+ const {store,schedule}=setup(t);store.startUser({id:'101'},'101');store.preferences('101','26-ИБ131','all');
+ const r=record({dueDate:'2026-10-19',lessonDate:'2026-10-19',reminderOffsets:[0,1,3,7],sentReminderOffsets:[]});store.putRecord('101',r);
+ let sent=0;const tg={call:async()=>{sent++;},keyboard:()=>undefined};
+ for(const date of ['2026-10-12','2026-10-16','2026-10-18','2026-10-19']){const time=new Date(date+'T04:30:00Z');queueReminders(store,schedule,time);await deliverOutbox(store,tg,time);queueReminders(store,schedule,time);await deliverOutbox(store,tg,time);}
+ assert.equal(sent,4);assert.deepEqual(store.record('101',r.group,r.lessonKey).sentReminderOffsets,[7,3,1,0]);
+});

@@ -217,12 +217,17 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         const standalone=data.standalone ?? previous?.standalone ?? false;
         const title=data.title ?? previous?.title ?? '', priority=data.priority ?? previous?.priority ?? 'normal', reminderDays=data.reminderDays ?? previous?.reminderDays ?? 3, links=data.links ?? previous?.links ?? [];
         if(typeof standalone!=='boolean'||(previous && standalone!==!!previous.standalone)||typeof title!=='string'||title.length>160||!['low','normal','high'].includes(priority)||![0,1,3,7,14].includes(reminderDays)||!Array.isArray(links)||links.length>10||links.some(x=>typeof x!=='string'||x.length>1500||!/^https?:\/\/[^\s]+$/i.test(x)))throw bad('Проверь название, приоритет, ссылки и напоминание.');
+        const offsets=data.reminderOffsets??previous?.reminderOffsets??[reminderDays];
+        if(!Array.isArray(offsets)||!offsets.length||offsets.length>5||new Set(offsets).size!==offsets.length||offsets.some(n=>![0,1,3,7,14].includes(n)))throw bad('Выбери от одного до пяти сроков напоминания.');
+        const reminderOffsets=offsets.slice().sort((a,b)=>a-b);
+        const materialIds=data.materialIds??previous?.materialIds??[];
+        if(!Array.isArray(materialIds)||materialIds.length>10||new Set(materialIds).size!==materialIds.length||materialIds.some(id=>typeof id!=='string'||!store.db.prepare("SELECT 1 FROM study_items WHERE user_id=? AND group_code=? AND id=? AND json_extract(body,'$.kind')='material'").get(user.id,group,id)))throw bad('Выбери до 10 своих материалов из библиотеки.');
         if(standalone && data.autoTarget)throw bad('Для личного дела выбери дату вручную.');
         const photos = data.photos ?? previous?.photos ?? [], checklist = data.checklist ?? previous?.checklist ?? [];
         if (!Array.isArray(photos) || photos.length > 6 || new Set(photos).size !== photos.length || photos.some(id => typeof id !== 'string' || !store.ownsPhoto(user.id, id))) throw bad('Можно прикрепить до 6 своих фотографий. Если загрузка прервалась, прикрепи фото ещё раз.');
         if (!Array.isArray(checklist) || checklist.length > 30 || new Set(checklist.map(x => x?.id)).size !== checklist.length || checklist.some(x => !x || typeof x.id !== 'string' || !/^[\w-]{1,80}$/.test(x.id) || typeof x.text !== 'string' || !x.text.trim() || x.text.length > 240 || typeof x.done !== 'boolean')) throw bad('В списке может быть до 30 пунктов, по 240 символов каждый.');
         const items = checklist.map(({ id, text, done }) => ({ id, text: text.trim(), done }));
-        if (!title.trim() && !data.content.trim() && !photos.length && !items.length && !links.length) throw bad('Добавь текст, фотографию или пункт списка.');
+        if (!title.trim() && !data.content.trim() && !photos.length && !items.length && !links.length && !materialIds.length) throw bad('Добавь текст, фотографию или пункт списка.');
         if (!previous && store.db.prepare('SELECT count(*) AS n FROM homework WHERE user_id=?').get(user.id).n >= 1000) throw bad('Лимит: 1000 личных заданий. Удали ненужные записи.');
         let target;
         if (data.autoTarget && data.done && previous) target = previous.lessonDate;
@@ -230,9 +235,9 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
         else { target = independentKey || previous?.standalone ? (data.lessonDate ? dateValue(data.lessonDate) : '') : dateValue(data.lessonDate); if (!independentKey && !standalone && target <= sourceDate && previous?.lessonDate !== target) throw bad('Выбери дату следующего занятия.'); }
         const content = data.content.trim();
         const taskText = list => JSON.stringify((list || []).map(({ id, text }) => [id, text]));
-        const changed = !previous || lessonTypeKey(previous.lessonType) !== lessonTypeKey(lessonType) || previous.content !== content || previous.dueDate !== target || previous.remind !== data.remind || (previous.reminderDays??3)!==reminderDays || (previous.title||'')!==title.trim() || JSON.stringify(previous.photos || []) !== JSON.stringify(photos) || taskText(previous.checklist) !== taskText(items);
-        const record = { group, lessonKey, subject, ...(lessonType ? { lessonType } : {}), sourceDate, lessonDate: target, dueDate: target, content, title:title.trim(), priority, standalone, reminderDays, links, completedAt:data.done?(previous?.done?previous.completedAt||null:now().toISOString()):null, photos, checklist: items, done: data.done, autoTarget: data.autoTarget, remind: data.remind,
-          updatedAt: now().toISOString(), editRevision: randomUUID(), version: changed ? randomUUID() : previous.version, remindedAt: changed ? null : previous.remindedAt };
+        const changed = !previous || lessonTypeKey(previous.lessonType) !== lessonTypeKey(lessonType) || previous.content !== content || previous.dueDate !== target || previous.remind !== data.remind || (previous.reminderDays??3)!==reminderDays || JSON.stringify(previous.reminderOffsets??[previous.reminderDays??3])!==JSON.stringify(reminderOffsets) || (previous.title||'')!==title.trim() || JSON.stringify(previous.photos || []) !== JSON.stringify(photos) || taskText(previous.checklist) !== taskText(items);
+        const record = { group, lessonKey, subject, ...(lessonType ? { lessonType } : {}), sourceDate, lessonDate: target, dueDate: target, content, title:title.trim(), priority, standalone, reminderDays, reminderOffsets, materialIds, links, completedAt:data.done?(previous?.done?previous.completedAt||null:now().toISOString()):null, photos, checklist: items, done: data.done, autoTarget: data.autoTarget, remind: data.remind,
+          updatedAt: now().toISOString(), editRevision: randomUUID(), version: changed ? randomUUID() : previous.version, remindedAt: changed ? null : previous.remindedAt, sentReminderOffsets:changed?[]:(previous.sentReminderOffsets??(previous.remindedAt?[previous.reminderDays??3]:[])) };
         store.putRecord(user.id, record);
         return json({ record: publicRecord(record) });
       }
