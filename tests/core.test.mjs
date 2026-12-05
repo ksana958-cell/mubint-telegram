@@ -485,3 +485,12 @@ test('Telegram records welcome and help as distinct service lifetimes',async t=>
   const rows=store.db.prepare("SELECT kind,body FROM telegram_messages WHERE kind='service' ORDER BY message_id").all();
   assert.deepEqual(rows.map(r=>JSON.parse(r.body).command),['/start','/help']);
 });
+
+test('Independent task keys allow several assignments on the same pair and standalone no-deadline tasks',async t=>{
+ const {store,schedule}=setup(t);const server=createApp({config:{token,background:true},store,schedule,now:()=>now});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+ const call=async(body)=>{const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/homework',{method:'PUT',headers:{Authorization:'tma '+signed(),'Content-Type':'application/json'},body:JSON.stringify(body)});assert.equal(r.status,200,await r.clone().text());return (await r.json()).record;};
+ const base={...record(),expectedRevision:null,autoTarget:false,lessonDate:'2026-10-15',title:'Доклад',priority:'high',reminderDays:7,links:['https://example.com']};
+ const key=i=>'task:00000000-0000-4000-8000-00000000000'+i;
+ const a=await call({...base,lessonKey:key(1)}),b=await call({...base,lessonKey:key(2),title:'Реферат'}),c=await call({...base,lessonKey:key(3),subject:'Личное дело',standalone:true,lessonDate:''});
+ assert.notEqual(a.lessonKey,b.lessonKey);assert.equal(c.dueDate,'');assert.equal(store.records('101',base.group).length,3);assert.equal(a.reminderDays,7);
+});

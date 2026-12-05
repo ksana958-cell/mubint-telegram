@@ -31,10 +31,10 @@ export function queueReminders(store, schedule, now = new Date()) {
   if (!after730) return;
   for (const { userId, record: original } of store.allHomework()) {
     const record = schedule.syncRecord(userId, original), user = store.user(userId);
-    if (!user?.chat_id || !user.notifications || record.done || !record.remind || record.remindedAt || !reminderDue(record.dueDate, date)) continue;
+    if (!user?.chat_id || !user.notifications || record.done || !record.remind || record.remindedAt || !(record.dueDate && record.dueDate>=date && record.dueDate<=addDays(date,record.reminderDays??3))) continue;
     const id = hash([userId, record.group, record.lessonKey, record.version]);
     store.enqueue(id, userId, { type: 'homework', group: record.group, key: record.lessonKey, version: record.version,
-      text: trimMessage(`📚 ДЗ к ${shortDate(record.dueDate)}\n${record.subject}${record.lessonType ? ' · '+record.lessonType : ''}\nГруппа ${record.group}\n\n${taskSummary(record)}`) });
+      text: trimMessage(`📚 ДЗ к ${shortDate(record.dueDate)}\n${record.title ? record.title+'\n' : ''}${record.subject}${record.lessonType ? ' · '+record.lessonType : ''}\nГруппа ${record.group}\n\n${taskSummary(record)}`) });
   }
 }
 export function queueChanges(store, now = new Date()) {
