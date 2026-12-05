@@ -68,13 +68,13 @@ export class Telegram {
       : command === '/homework' ? 'Твои задания и сроки — в приложении.'
       : 'Привет! Это «Кампус» — расписание МУБиНТ. Выбери группу и открой пары. Домашнее задание можно записать нажатием на нужное занятие.';
     const sent=await this.call('sendMessage', { chat_id: message.chat.id, text: text + (!this.config.appUrl ? '\n\nАдрес приложения ещё настраивается. Владелец должен подключить домен в BotHost и указать APP_URL.' : ''), reply_markup: command === '/stop' ? undefined : this.keyboard(command === '/homework' ? 'homework' : ['/settings', '/notifications'].includes(command) ? 'settings' : '') });
-    this.trackCommand(message,sent,'service');
+    this.trackCommand(message,sent,'service',command);
   }
-  trackCommand(message,sent,kind) {
+  trackCommand(message,sent,kind,command) {
     const id=String(message.from.id), now=Date.now();
     // Only recognized commands in this user's private chat; no arbitrary chat messages.
     this.store.rememberMessage(id,message.chat.id,message.message_id,'command', Number.isFinite(message.date) ? message.date*1000 : now);
-    this.store.rememberMessage(id,message.chat.id,sent?.message_id,kind,now);
+    this.store.rememberMessage(id,message.chat.id,sent?.message_id,kind,now,command ? {command} : {});
   }
   async run() {
     while (!this.stopped) {

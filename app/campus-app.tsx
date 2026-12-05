@@ -406,7 +406,7 @@ function AdminPanel() {
   return <section className="campus-admin"><h2><Crown size={22} /> Управление Кампусом</h2><p>Доступ только владельцу. Все операции проверяются сервером.</p>
     {data && <div className="admin-stats"><div><strong>{data.users}</strong><span>Пользователей</span></div><div><strong>{data.groups}</strong><span>Групп</span></div><div><strong>{data.homework}</strong><span>Домашних заданий</span></div><div><strong>{data.queued}</strong><span>В очереди уведомлений</span></div></div>}
     <p>Резервная копия: {data?.backup ? `${data.backup.date} · ${data.backup.status === 'ok' ? 'Проверена' : 'Ошибка'}` : 'ещё не создана'}. Ошибки доставки: {data?.failed ?? '—'}.</p>
-    <p>Версия: 2.2.0 · Design Evolution</p><p>Последняя проверка: {data?.lastCheck?.checkedAt ? readableUpdated(data.lastCheck.checkedAt) : 'ещё не выполнялась'}. Изменений: {data?.lastCheck?.totalChanges ?? '—'}.</p>
+    <p>Версия: 2.2.1 · Clean Chat Hotfix</p><p>Последняя проверка: {data?.lastCheck?.checkedAt ? readableUpdated(data.lastCheck.checkedAt) : 'ещё не выполнялась'}. Изменений: {data?.lastCheck?.totalChanges ?? '—'}.</p>
     <button className="secondary-button" disabled={busy} onClick={() => void check()}><RefreshCw size={17} /> {busy ? 'Проверяем…' : 'Проверить расписание сейчас'}</button>
     <button className="secondary-button" onClick={() => void load().catch(e => setError(e.message))}>Обновить статистику</button>
     {error && <p role="alert">{error}</p>}

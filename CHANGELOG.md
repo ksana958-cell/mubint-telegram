@@ -1,3 +1,9 @@
+# 2.2.1 — Clean Chat Hotfix
+
+- Welcome and other service replies expire after one minute; /help and admin /version expire after five minutes in smart/minimal modes.
+- Recognized command responses are classified when recorded. Previously tracked generic service replies expire after one minute; older untracked messages are untouched.
+- Classic mode, digests, homework reminders and important schedule events retain existing rules. Cleanup runs in the existing 30-second background cycle.
+
 # 2.2.0 — Design Evolution
 
 - Four primary navigation sections, notification bell, today dashboard and month calendar with known-data indicators.

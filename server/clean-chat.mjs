@@ -6,7 +6,8 @@ export function shouldDelete(store,row,now) {
   const body=JSON.parse(row.body);
   if(row.kind==='command')return true;
   if(row.kind==='version')return age>=5*60000;
-  if(row.kind==='service')return age>=36*HOUR || !!store.db.prepare("SELECT 1 FROM telegram_messages WHERE user_id=? AND kind='service' AND sent_at>? AND deleted=0").get(row.user_id,row.sent_at);
+  // Existing 2.2.0 service messages are also eligible for the shorter lifetime.
+  if(row.kind==='service')return age>=(body.command==='/help'?5:1)*60000;
   if(row.kind==='digest')return age>=36*HOUR || !!store.db.prepare("SELECT 1 FROM telegram_messages WHERE user_id=? AND kind='digest' AND sent_at>? AND deleted=0").get(row.user_id,row.sent_at);
   if(row.kind==='homework') {
     const task=store.record(row.user_id,body.group,body.key);
