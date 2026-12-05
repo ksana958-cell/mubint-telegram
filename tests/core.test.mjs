@@ -403,3 +403,23 @@ test('Telegram /version is restricted to the configured admin private chat', asy
   disabled.call=async()=>assert.fail('Unconfigured admin must not receive version');
   await disabled.handle({message:{text:'/version',from:{id:101},chat:{id:101,type:'private'}}});
 });
+
+test('Clean chat preserves unread changes and classic mode; digest replacement is safe',async t=>{
+  const {store}=setup(t);const {cleanTelegramChat}=await import('../server/clean-chat.mjs');
+  store.startUser({id:'101'},'101');store.startUser({id:'102'},'102');
+  store.updateSettings('102',{cleanChat:'classic'});
+  const ms=+now;
+  for(const [u,id,kind,age,body] of [['101',1,'digest',24,{}],['101',2,'digest',0,{}],['101',3,'schedule',1,{changeIds:[7,8]}],['101',4,'version',1,{}],['102',5,'command',1,{}]])store.rememberMessage(u,u,id,kind,ms-age*3600000,body);
+  const deleted=[]; const tg={call:async(method,body)=>{assert.equal(method,'deleteMessage');deleted.push(body.message_id);}};
+  await cleanTelegramChat(store,tg,now);assert.deepEqual(deleted.sort(),[1,4]);
+  store.updateSettings('101',{cleanChat:'minimal'});store.readChanges('101',[7]);await cleanTelegramChat(store,tg,now);assert.ok(!deleted.includes(3));
+  store.readChanges('101',[8]);await cleanTelegramChat(store,tg,now);assert.ok(deleted.includes(3));assert.ok(!deleted.includes(5));assert.ok(!deleted.includes(2));
+});
+test('Notification reads are isolated by user and history is retained',t=>{
+  const {store}=setup(t); const l=lesson('2026-10-12');
+  store.putChange({kind:'added',date:l.date,groups:l.groups,after:l,detectedAt:now.toISOString()});
+  const first=store.notificationPage('101','26-ИБ131','all').rows[0];assert.equal(first.read,false);
+  store.readChanges('101',[first.id]);assert.equal(store.notificationPage('101','26-ИБ131','all').rows[0].read,true);
+  assert.equal(store.notificationPage('102','26-ИБ131','all').rows[0].read,false);
+  assert.equal(store.notificationPage('101','OTHER','all').rows.length,0);
+});

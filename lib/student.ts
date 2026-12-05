@@ -5,6 +5,7 @@ export type Appearance = "system" | "light" | "dark";
 export interface UserSettings {
   appearance: Appearance; changeAlerts: boolean; morningEnabled: boolean;
   morningTime: string; schoolDaysOnly: boolean;
+  cleanChat?: 'classic' | 'smart' | 'minimal'; seasonMode?: 'auto' | 'winter' | 'spring' | 'summer' | 'autumn' | 'classic'; animations?: boolean;
 }
 export interface ChecklistItem { id: string; text: string; done: boolean }
 export interface Homework {

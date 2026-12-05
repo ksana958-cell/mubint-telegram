@@ -14,7 +14,7 @@ export class Telegram {
     const query = new URLSearchParams();
     if (['homework', 'today', 'settings', 'subjects', 'changes'].includes(section)) query.set('section', section);
     if (/^20\d\d-\d\d-\d\d$/.test(date)) query.set('date', date);
-    const text = section === 'homework' ? 'Мои задания' : section === 'settings' ? 'Настройки Кампуса' : 'Открыть расписание';
+    const text = section === 'changes' ? 'Посмотреть изменения' : section === 'homework' ? 'Мои задания' : section === 'settings' ? 'Настройки Кампуса' : 'Открыть расписание';
     return this.config.appUrl ? { inline_keyboard: [[{ text, web_app: { url: `${this.config.appUrl}/${query.size ? '?' + query : ''}` } }]] } : undefined;
   }
   async setup() {
@@ -53,7 +53,8 @@ export class Telegram {
     if (isAdmin && !this.adminMenuReady) await this.ensureAdminCommands();
     if (command === '/version') {
       if (!isAdmin) return;
-      await this.call('sendMessage', { chat_id: message.chat.id, text: `🏫 Кампус — МУБиНТ\n\nВерсия бота: ${appVersion}\nЭто версия, запущенная на сервере.` });
+      const sent=await this.call('sendMessage', { chat_id: message.chat.id, text: `🏫 Кампус — МУБиНТ\n\nВерсия бота: ${appVersion}\nЭто версия, запущенная на сервере.` });
+      this.trackCommand(message,sent,'version');
       return;
     }
     const user = { id, name: String(message.from.first_name || '').slice(0, 100) };
@@ -66,7 +67,14 @@ export class Telegram {
       : command === '/help' ? 'Выбери группу, затем физкультуру или шахматы. Нажми на пару, чтобы записать ДЗ, прикрепить фото и составить список дел к следующему занятию. Напоминания о ДЗ приходят за 3 дня, начиная с 07:30 МСК. Расписание проверяем адаптивно в течение дня и при просмотре. Тема, утренняя сводка и ярлык — в Настройках. /stop отключает все сообщения.' + (isAdmin ? ' /version показывает установленную версию.' : '')
       : command === '/homework' ? 'Твои задания и сроки — в приложении.'
       : 'Привет! Это «Кампус» — расписание МУБиНТ. Выбери группу и открой пары. Домашнее задание можно записать нажатием на нужное занятие.';
-    await this.call('sendMessage', { chat_id: message.chat.id, text: text + (!this.config.appUrl ? '\n\nАдрес приложения ещё настраивается. Владелец должен подключить домен в BotHost и указать APP_URL.' : ''), reply_markup: command === '/stop' ? undefined : this.keyboard(command === '/homework' ? 'homework' : ['/settings', '/notifications'].includes(command) ? 'settings' : '') });
+    const sent=await this.call('sendMessage', { chat_id: message.chat.id, text: text + (!this.config.appUrl ? '\n\nАдрес приложения ещё настраивается. Владелец должен подключить домен в BotHost и указать APP_URL.' : ''), reply_markup: command === '/stop' ? undefined : this.keyboard(command === '/homework' ? 'homework' : ['/settings', '/notifications'].includes(command) ? 'settings' : '') });
+    this.trackCommand(message,sent,'service');
+  }
+  trackCommand(message,sent,kind) {
+    const id=String(message.from.id), now=Date.now();
+    // Only recognized commands in this user's private chat; no arbitrary chat messages.
+    this.store.rememberMessage(id,message.chat.id,message.message_id,'command', Number.isFinite(message.date) ? message.date*1000 : now);
+    this.store.rememberMessage(id,message.chat.id,sent?.message_id,kind,now);
   }
   async run() {
     while (!this.stopped) {

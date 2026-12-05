@@ -1,8 +1,10 @@
 import { DatabaseSync, backup } from 'node:sqlite';
+import { normalizeGroup } from './shared/schedule.mjs';
+import { matchesSport } from './shared/student.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { mkdir, rename, readdir, rm } from 'node:fs/promises';
-export const defaultSettings = { appearance: 'system', changeAlerts: true, morningEnabled: false, morningTime: '07:30', schoolDaysOnly: true };
+export const defaultSettings = { appearance: 'system', changeAlerts: true, morningEnabled: false, morningTime: '07:30', schoolDaysOnly: true, cleanChat: 'smart', seasonMode: 'auto', animations: true };
 export class Store {
   constructor(path) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -19,6 +21,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS settings (user_id TEXT PRIMARY KEY, body TEXT NOT NULL, change_cursor INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS photos_owner ON photos(user_id);
+      CREATE TABLE IF NOT EXISTS telegram_messages (user_id TEXT NOT NULL, chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, kind TEXT NOT NULL, sent_at INTEGER NOT NULL, body TEXT NOT NULL, next_attempt INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id,message_id));
+      CREATE INDEX IF NOT EXISTS telegram_cleanup ON telegram_messages(deleted,next_attempt,sent_at);
+      CREATE TABLE IF NOT EXISTS notification_reads (user_id TEXT NOT NULL, change_id INTEGER NOT NULL, PRIMARY KEY(user_id,change_id));
     `);
     // Additive migration: existing homework JSON and delivery history stay intact.
     for (const user of this.users()) this.ensureSettings(user.id);
@@ -78,6 +83,30 @@ export class Store {
   days(after, end) { return this.db.prepare('SELECT body FROM days WHERE date>? AND date<=? ORDER BY date').all(after, end).map(r => JSON.parse(r.body)); }
   putChange(change) { this.db.prepare('INSERT INTO changes(date,detected_at,body) VALUES(?,?,?)').run(change.date, change.detectedAt, JSON.stringify(change)); }
   changes(after) { return this.db.prepare('SELECT body FROM changes WHERE date>=? ORDER BY detected_at DESC,id DESC LIMIT 3000').all(after).map(r => JSON.parse(r.body)); }
+  rememberMessage(userId, chatId, messageId, kind, now, body = {}) {
+    if (!Number.isSafeInteger(messageId) || messageId <= 0 || String(chatId) !== String(userId)) return;
+    this.db.prepare('INSERT OR IGNORE INTO telegram_messages(user_id,chat_id,message_id,kind,sent_at,body) VALUES(?,?,?,?,?,?)').run(String(userId),String(chatId),messageId,kind,now,JSON.stringify(body));
+  }
+  readChanges(userId, ids) {
+    const insert=this.db.prepare('INSERT OR IGNORE INTO notification_reads(user_id,change_id) VALUES(?,?)');
+    this.db.exec('BEGIN');
+    try { for(const id of ids) insert.run(userId,id); this.db.exec('COMMIT'); }
+    catch(e){this.db.exec('ROLLBACK');throw e;}
+  }
+  isChangeRead(userId,id) { return !!this.db.prepare('SELECT 1 FROM notification_reads WHERE user_id=? AND change_id=?').get(userId,id); }
+  notificationPage(userId, group, sport, before = Number.MAX_SAFE_INTEGER, limit = 100) {
+    // All historical changes remain available; use a cursor rather than a fixed seven-day window.
+    const all=this.db.prepare('SELECT id,body FROM changes WHERE id<? ORDER BY id DESC').iterate(before);
+    const rows=[];
+    for(const row of all) {
+      const change=JSON.parse(row.body);
+      if(!change.groups.some(g=>normalizeGroup(g)===normalizeGroup(group)) || ![change.before,change.after].filter(Boolean).some(l=>matchesSport(l,sport))) continue;
+      rows.push({id:row.id,change,read:this.isChangeRead(userId,row.id)});
+      if(rows.length>=limit+1) break;
+    }
+    const more=rows.length>limit; if(more) rows.pop();
+    return {rows,next:more ? rows.at(-1).id : null};
+  }
   enqueue(id, userId, body) { this.db.prepare('INSERT OR IGNORE INTO outbox(id,user_id,body) VALUES(?,?,?)').run(id, userId, JSON.stringify(body)); }
   async backup(date) {
     if (this.path === ':memory:') return;
