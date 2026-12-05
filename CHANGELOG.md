@@ -1,3 +1,10 @@
+# 2.2.0 — Design Evolution
+
+- Four primary navigation sections, notification bell, today dashboard and month calendar with known-data indicators.
+- Homework search, deadline buckets, progress; profile and seasonal settings.
+- Classic, smart and minimal Telegram cleanup modes; persisted message IDs, synchronized read receipts and paginated schedule history.
+- Prior 2.1 features retained. Telegram cannot delete messages after 48 hours; existing untracked history is untouched.
+
 # 2.1.0 — Stability Update
 
 - Telegram command `/version` reports the running package version only to the configured `ADMIN_TELEGRAM_ID` in a private chat, with an admin-only command menu. Version is also exposed by /health and startup logs.

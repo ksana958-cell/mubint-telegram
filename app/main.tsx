@@ -6,6 +6,7 @@ import { startSeasonTheme } from './season';
 import './globals.css';
 import './seasons.css';
 import './enhancements.css';
+import './design.css';
 startSeasonTheme();
 // Visible in browser DevTools: document.documentElement.dataset.campusBuild
 document.documentElement.dataset.campusBuild = 'campus-2.2.0-design';
