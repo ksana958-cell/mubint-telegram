@@ -32,12 +32,12 @@ function HomeworkEditor({ record, subject, sourceDate, group, type, store, onClo
   const [reminderDays,setReminderDays]=useState<number>(draft?.reminderDays??record?.reminderDays??3);
   const [links,setLinks]=useState<string>(draft?.links??(record?.links||[]).join('\n'));
   const [expectedRevision]=useState(record ? record.editRevision||record.updatedAt : null);
-  const [lessonType, setLessonType] = useState(record?.lessonType || type || "");
+  const [lessonType, setLessonType] = useState<string>(draft?.lessonType ?? record?.lessonType ?? type ?? "");
   const [content, setContent] = useState(draft?.content ?? record?.content ?? "");
   const [dueDate, setDueDate] = useState(draft?.dueDate ?? record?.dueDate ?? "");
   const [autoTarget, setAutoTarget] = useState(draft?.autoTarget ?? record?.autoTarget ?? !standalone);
   const [remind, setRemind] = useState(draft?.remind ?? record?.remind ?? store.remindersAvailable);
-  const [done, setDone] = useState(record?.done || false);
+  const [done, setDone] = useState<boolean>(draft?.done ?? record?.done ?? false);
   const [photos, setPhotos] = useState<string[]>(draft?.photos ?? record?.photos ?? []);
   const [checklist, setChecklist] = useState<ChecklistItem[]>(draft?.checklist ?? record?.checklist ?? []);
   const [uploading, setUploading] = useState(false);
@@ -48,7 +48,7 @@ function HomeworkEditor({ record, subject, sourceDate, group, type, store, onClo
   const [checking, setChecking] = useState(true);
   const [checkError, setCheckError] = useState(false);
   const [retry, setRetry] = useState(0);
-  useEffect(()=>{storage.setItem(draftKey,JSON.stringify({base:expectedRevision,taskKey,title,priority,reminderDays,links,content,dueDate,autoTarget,remind,photos,checklist}));},[draftKey,expectedRevision,taskKey,title,priority,reminderDays,links,content,dueDate,autoTarget,remind,photos,checklist]);
+  useEffect(()=>{storage.setItem(draftKey,JSON.stringify({base:expectedRevision,taskKey,title,priority,reminderDays,links,content,dueDate,autoTarget,remind,photos,checklist,lessonType,done}));},[draftKey,expectedRevision,taskKey,title,priority,reminderDays,links,content,dueDate,autoTarget,remind,photos,checklist,lessonType,done]);
   useEffect(() => {
     if(standalone||!autoTarget){setChecking(false);return;}
     const controller = new AbortController(); setChecking(true); setCheckError(false);
@@ -150,6 +150,7 @@ export function HomeworkBoard({ store, today, group, onOpenDay }: { store: Homew
   const [query,setQuery]=useState('');
   const [creating,setCreating]=useState(false);
   const [personalSubject,setPersonalSubject]=useState('Личное дело');
+  const [subjectInput,setSubjectInput]=useState('Личное дело');
   const [pending, setPending] = useState<string[]>([]);
   const [error, setError] = useState("");
   const remaining = store.records.filter(record => !record.done);
@@ -164,7 +165,7 @@ export function HomeworkBoard({ store, today, group, onOpenDay }: { store: Homew
     <HomeworkAccess store={store} />
     {store.ready && remaining.some(r => reminderDue(r.dueDate, today)) && <div className="homework-due-notice"><BellRing size={18} /><span>Есть ДЗ к занятиям в ближайшие три дня. Самое время подготовиться.</span></div>}
     {store.ready && <>
-      <button className="secondary-button" onClick={()=>setCreating(v=>!v)}><Plus size={16}/>Личное задание</button>{creating&&<section className="settings-card"><label className="campus-select">Предмет или категория<input value={personalSubject} onChange={e=>setPersonalSubject(e.target.value)} maxLength={300}/></label><HomeworkEditor key={personalSubject} personal group={group} subject={personalSubject.trim()||'Личное дело'} sourceDate={today} store={store} onClose={()=>setCreating(false)}/></section>}
+      <button className="secondary-button" onClick={()=>{setPersonalSubject(subjectInput.trim()||'Личное дело');setCreating(v=>!v);}}><Plus size={16}/>Личное задание</button>{creating&&<section className="settings-card"><label className="campus-select">Предмет или категория<input value={subjectInput} onChange={e=>setSubjectInput(e.target.value)} maxLength={300}/></label><button className="text-button" type="button" onClick={()=>setPersonalSubject(subjectInput.trim()||"Личное дело")}>Применить предмет</button><HomeworkEditor key={personalSubject} personal group={group} subject={personalSubject.trim()||'Личное дело'} sourceDate={today} store={store} onClose={()=>setCreating(false)}/></section>}
       <div className="task-progress"><strong>Выполнено {store.records.length-remaining.length} из {store.records.length}</strong><progress max={Math.max(1,store.records.length)} value={store.records.length-remaining.length}/></div><label className="campus-select">Поиск заданий<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Предмет или текст задания"/></label><div className="task-filter" aria-label="Статус задания">{([["pending", "В работе", remaining.length], ["done", "Выполнено", store.records.length - remaining.length], ["all", "Все", store.records.length]] as const).map(([key, label, count]) => <button key={key} onClick={() => setFilter(key)} aria-pressed={filter === key} className={filter === key ? "active" : ""}>{label}<span>{count}</span></button>)}</div>
       {error && <p className="homework-error" role="alert">{error}</p>}
       {!list.length ? <div className="empty-state task-empty"><span>{filter === "done" ? <CheckCheck size={26} /> : <ClipboardList size={26} />}</span><h3>{filter === "done" ? "Выполненных заданий пока нет" : remaining.length === 0 && store.records.length ? "Все задания выполнены" : "Здесь появятся твои задания"}</h3><p>{store.records.length && filter === "pending" ? "Можно выдохнуть и заняться своими планами." : "Нажми на карточку пары в расписании и запиши, что задали."}</p><button className="secondary-button" onClick={() => onOpenDay(today)}>Открыть расписание</button></div> : <div className="task-list">{list.map((record,index) => {const bucket=(r:Homework)=>r.done?"Выполненные":!r.dueDate?"Без даты":r.dueDate<today?"Просрочено":r.dueDate<=addDays(today,1)?"Срочные":r.dueDate<=addDays(today,7)?"Ближайшие 7 дней":"Позже";return <div key={record.lessonKey}>{(index===0||bucket(record)!==bucket(list[index-1]))&&<h3 className="task-bucket">{bucket(record)}</h3>}<article className={`task-card ${record.done ? "is-done" : ""}`} key={record.lessonKey}>

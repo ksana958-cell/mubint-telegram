@@ -127,7 +127,7 @@ export function queueStudyNotifications(store,now=new Date()){
   }
   if(current>=450&&(settings.examLead>0||settings.weeklyDigest||settings.overdueAlerts)){
    const snapshot=studySnapshot(store,user.id,group,sport,date);
-   if(settings.examLead>0)for(const l of snapshot.exams.filter(l=>l.date>=date&&l.date<=addDays(date,settings.examLead)&&!/консультаци/i.test(l.type))){
+   if(settings.examLead>0)for(const l of snapshot.exams.filter(l=>l.date>=date&&l.date<=addDays(date,settings.examLead)&&(l.date!==date||l.start>time)&&!/консультаци/i.test(l.type))){
     if(snapshot.items.some(i=>i.kind==='exam'&&i.examKey===l.examKey&&i.done))continue;
     enqueue('exam',[l.date,l.examKey,settings.examLead],{lesson:l,lead:settings.examLead,text:'🎓 Приближается '+l.type.toLowerCase()+'\n'+l.subject+'\n'+shortDate(l.date)+' · '+l.start});
    }
@@ -147,7 +147,7 @@ export function queueStudyNotifications(store,now=new Date()){
 function studyStale(store,body,user,settings,clock){
  if(!user||user.group_code!==body.group||user.sport!==body.sport)return true;
  if(body.type==='weekly')return !settings.weeklyDigest||body.date!==clock.date;
- if(body.type==='overdue'){const r=store.record(user.id,body.group,body.key);return !settings.overdueAlerts||!r||r.done||r.dueDate!==body.due||body.date!==clock.date;}
+ if(body.type==='overdue'){const r=store.record(user.id,body.group,body.key);return !settings.overdueAlerts||!r||r.done||r.dueDate!==body.due||r.dueDate>=clock.date||r.dueDate<addDays(clock.date,-7);}
  const l=body.lesson,lead=body.type==='lesson'?settings.lessonLead:settings.examLead;
  if(!l||lead!==body.lead||lead<=0)return true;
  const day=store.day(l.date);

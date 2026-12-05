@@ -33,7 +33,7 @@ function EntryEditor({item,store,close}:{item:Item;store:StudyStore;close:()=>vo
 export function StudyPanel({store,kind,today,subject='',onClose}:{store:StudyStore;kind:Item['kind'];today:string;subject?:string;onClose?:()=>void}){
  const [edit,setEdit]=useState<Item|null>(null),[filter,setFilter]=useState(subject),[error,setError]=useState(''),[uploading,setUploading]=useState(false);
  const norm=(x:string)=>x.trim().toLowerCase();
- const items=store.items.filter(i=>i.kind===kind&&(!filter||norm(i.subject).includes(norm(filter))));
+ const items=store.items.filter(i=>i.kind===kind&&(!filter||norm(i.subject).includes(norm(filter))||norm(i.title).includes(norm(filter))||norm(i.content).includes(norm(filter))));
  const exams=store.exams.filter(e=>e.date>=today&&(!filter||norm(e.subject).includes(norm(filter))));
  const unique=exams.filter((e,i)=>exams.findIndex(v=>v.examKey===e.examKey)===i);
  const download=async(item:Item)=>{try{const r=await apiFetch('/api/study/files/'+item.fileId);if(!r.ok)throw Error('Файл недоступен.');const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=item.fileName||'document';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){setError(e instanceof Error?e.message:'Ошибка скачивания.');}};
