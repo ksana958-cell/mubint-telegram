@@ -56,7 +56,7 @@ async function frontendStatus(webDir) {
     const entry = html.match(/src="\/assets\/([a-zA-Z0-9_.-]+\.js)"/);
     if (!entry) return 'not_built';
     const js = await readFile(resolve(webDir, 'assets', entry[1]), 'utf8');
-    return js.includes('campus-2.1.0-stability') ? 'ready' : 'old_build';
+    return js.includes('campus-2.2.0-design') ? 'ready' : 'old_build';
   } catch { return 'not_built'; }
 }
 export function createApp({ config, store, schedule, webDir = fileURLToPath(new URL('../web', import.meta.url)), now = () => new Date() }) {
@@ -88,6 +88,12 @@ export function createApp({ config, store, schedule, webDir = fileURLToPath(new 
           // A shared five-minute cache limits requests to the university even on manual refresh.
           const day = await schedule.getDay(date);
           return json({ ...day, lessons: group ? forGroup(day.lessons, group) : day.lessons });
+        }
+        if (path === '/api/calendar' && method === 'GET') {
+          const group=groupValue(params.get('group')), month=params.get('month')||'', sport=params.get('sport')||'all';
+          const start=dateValue(month+'-01'); if(!['all','pe','chess'].includes(sport))throw bad('Неверный вид занятия.');
+          const counts={};for(const day of store.days(addDays(start,-1),addDays(start,30)))if(day.date.startsWith(month)&&day.status!=='unavailable')counts[day.date]=forGroup(day.lessons,group).filter(l=>!l.cancelled&&matchesSport(l,sport)).length;
+          return json({counts});
         }
         if (path === '/api/monitor/status' && method === 'GET') return json(schedule.monitor(groupValue(params.get('group')), config));
         const photoPath = path.match(/^\/api\/photos\/([a-f0-9-]{36})$/);

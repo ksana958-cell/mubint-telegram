@@ -208,7 +208,7 @@ test('Morning digest respects chosen time, sport, due homework and once-per-day 
   await queueDigests(store, schedule, new Date('2026-10-12T05:09:00Z')); assert.equal(fetches, 0);
   const morning = new Date('2026-10-12T05:10:00Z'); await queueDigests(store, schedule, morning); await queueDigests(store, schedule, morning);
   assert.equal(fetches, 1); const row = store.db.prepare('SELECT body FROM outbox').get(), body = JSON.parse(row.body);
-  assert.match(body.text, /Занятий: 2/); assert.match(body.text, /Начало: 08:30 · Конец: 13:30/); assert.match(body.text, /Аудитория: 301/); assert.match(body.text, /Фото задания: 1/); assert.match(body.text, /Решить задачу/);
+  assert.match(body.text, /Занятий: 2/); assert.match(body.text, /Учебный день: 08:30–13:30/); assert.match(body.text, /Аудитория: 301/); assert.match(body.text, /Фото задания: 1/); assert.match(body.text, /Решить задачу/);
   let sent = 0; await deliverOutbox(store, { call: async () => { sent++; }, keyboard: () => undefined }, morning);
   await queueDigests(store, schedule, new Date('2026-10-12T05:11:00Z')); assert.equal(sent, 1); assert.equal(store.db.prepare("SELECT status FROM outbox").get().status, 'sent');
 });
