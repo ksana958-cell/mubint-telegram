@@ -529,3 +529,15 @@ test('Several homework reminders are independent and catch-up sends only the nea
  for(const date of ['2026-10-12','2026-10-16','2026-10-18','2026-10-19']){const time=new Date(date+'T04:30:00Z');queueReminders(store,schedule,time);await deliverOutbox(store,tg,time);queueReminders(store,schedule,time);await deliverOutbox(store,tg,time);}
  assert.equal(sent,4);assert.deepEqual(store.record('101',r.group,r.lessonKey).sentReminderOffsets,[7,3,1,0]);
 });
+
+test('Linked documents remain private and cannot be deleted while referenced by homework',async t=>{
+ const {store,schedule}=setup(t);const server=createApp({config:{token,background:true},store,schedule,now:()=>now});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+ const root='http://127.0.0.1:'+server.address().port,group='26-ИБ131',headers=id=>({Authorization:'tma '+signed(id),'Content-Type':'application/json'});
+ const upload=await fetch(root+'/api/study/files?'+new URLSearchParams({group,subject:'Экономика',name:'test.pdf'}),{method:'POST',headers:{Authorization:'tma '+signed(101)},body:Buffer.from('%PDF-1.4 test')});assert.equal(upload.status,201);const item=(await upload.json()).item;
+ const data={...record(),materialIds:[item.id],expectedRevision:null};
+ const save=id=>fetch(root+'/api/homework',{method:'PUT',headers:headers(id),body:JSON.stringify(data)});
+ assert.equal((await save(102)).status,400);assert.equal((await save(101)).status,200);
+ const remove=()=>fetch(root+'/api/study',{method:'DELETE',headers:headers(101),body:JSON.stringify({...item,group,expectedRevision:item.revision})});
+ assert.equal((await remove()).status,409);
+ store.deleteRecord('101',group,data.lessonKey);assert.equal((await remove()).status,200);
+});
