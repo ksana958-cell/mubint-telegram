@@ -35,7 +35,7 @@ const readSeenChanges = (group: string | null): string[] => {
   try { const value = JSON.parse(storage.getItem(`mubint.seen-changes.${normalizeGroup(group)}`) || "[]"); return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string").slice(-500) : []; }
   catch { return []; }
 };
-const initialDate = () => { const date = moscowToday(); return new Date(`${date}T12:00:00Z`).getUTCDay() === 0 ? addDays(date, 1) : date; };
+const initialDate = moscowToday;
 
 function Mark({ small = false }: { small?: boolean }) {
   return <span className={`brand-mark ${small ? "small" : ""}`} aria-hidden="true"><i /><i /><i /><i /></span>;
@@ -129,7 +129,7 @@ export default function CampusApp({ initialGroups }: { initialGroups: string[] }
       }
       const params = new URLSearchParams(window.location.search), target = params.get("section"), targetDate = params.get("date");
       if (target && ["homework", "today", "changes", "subjects", "settings", "admin"].includes(target)) setSection(target as Section);
-      if (targetDate && validDate(targetDate)) setDate(targetDate);
+      if (targetDate && validDate(targetDate)) {setDate(targetDate);if(target==="today"&&targetDate!==moscowToday())setSection("calendar");}
     } catch { /* The app remains usable when browser storage is disabled. */ }
     const tick = setInterval(() => setNow(timeMsk()), 30000);
     const controller = new AbortController();

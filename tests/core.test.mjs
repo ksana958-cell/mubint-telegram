@@ -441,3 +441,26 @@ test('Stale homework edits cannot overwrite another device',async t=>{
   const stale=await call({...a,expectedRevision:a.editRevision,content:'старый текст'});assert.equal(stale.status,409);
   assert.equal(store.record('101',a.group,a.lessonKey).content,'новый текст');
 });
+
+test('Notification API requires Telegram auth, marks only group events and keeps read state private',async t=>{
+  const {store,schedule}=setup(t);const l=lesson('2026-10-12');
+  store.putChange({kind:'added',date:l.date,groups:l.groups,after:l,detectedAt:now.toISOString()});
+  store.putChange({kind:'added',date:l.date,groups:['OTHER'],after:{...l,groups:['OTHER']},detectedAt:now.toISOString()});
+  const server=createApp({config:{token,background:true},store,schedule,now:()=>now});
+  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const call=(id,options={})=>fetch('http://127.0.0.1:'+server.address().port+'/api/notifications?group=26-ИБ131',{...options,headers:{...(id?{Authorization:'tma '+signed(id)}:{}),'Content-Type':'application/json'}});
+  assert.equal((await call(null)).status,401);
+  const a=await (await call(101)).json();assert.equal(a.rows.length,1);const id=a.rows[0].id;
+  const marked=await (await call(101,{method:'PUT',body:JSON.stringify({ids:[id,id+1]})})).json();assert.deepEqual(marked.ids,[id]);
+  assert.equal((await (await call(101)).json()).rows[0].read,true);
+  assert.equal((await (await call(102)).json()).rows[0].read,false);
+});
+test('Cleanup retries failed deletions and never tries messages outside the Telegram window',async t=>{
+  const {store}=setup(t);const {cleanTelegramChat}=await import('../server/clean-chat.mjs');
+  store.rememberMessage('101','101',1,'command',+now-60000);
+  store.rememberMessage('101','101',2,'command',+now-48*3600000);
+  store.rememberMessage('101','102',3,'command',+now-60000);
+  const calls=[];let fail=true;const tg={call:async(method,body)=>{calls.push(body.message_id);if(fail)throw Object.assign(Error('rate limit'),{code:429,retryAfter:60});}};
+  await cleanTelegramChat(store,tg,now);await cleanTelegramChat(store,tg,new Date(+now+30000));assert.deepEqual(calls,[1]);
+  fail=false;await cleanTelegramChat(store,tg,new Date(+now+61000));assert.deepEqual(calls,[1,1]);
+});
